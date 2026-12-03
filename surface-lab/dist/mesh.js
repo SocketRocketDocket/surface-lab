@@ -7,6 +7,8 @@ const SurfaceGeometry = (() => {
   function sample(spec,n,nv=n) {
     const {shape,domain,formula} = spec;
     if(shape==='implicit')return sampleImplicit(spec,n);
+    if(shape==='curve')return SurfaceForms.sampleCurve(spec,n);
+    if(shape==='spherical'||shape==='revolution')return SurfaceForms.sampleRadial(spec,n,nv);
     validateGrid(n,nv);
     const vertices=[], faces=[], quads=[];
     const min=[Infinity,Infinity,Infinity],max=[-Infinity,-Infinity,-Infinity];
@@ -95,10 +97,10 @@ const SurfaceGeometry = (() => {
   }
   // Keep implicit geometry at its natural proportions, including vertical sheets.
   function transform(mesh,width,relief) {
-    const span=mesh.max.map((v,k)=>v-mesh.min[k]);
-    const scale=width/Math.max(span[0],span[1]);
-    const zScale=mesh.shape==='implicit'?scale:span[2]?relief/span[2]:0;
-    return ([x,y,z])=>[(x-(mesh.min[0]+span[0]/2))*scale,(y-(mesh.min[1]+span[1]/2))*scale,(z-mesh.min[2])*zScale];
+    const {min,max}=mesh.sizeBounds??mesh,span=max.map((v,k)=>v-min[k]);
+    const scale=width/(mesh.uniform?Math.max(...span):Math.max(span[0],span[1]));
+    const zScale=mesh.uniform||mesh.shape==='implicit'?scale:span[2]?relief/span[2]:0;
+    return ([x,y,z])=>[(x-(min[0]+span[0]/2))*scale,(y-(min[1]+span[1]/2))*scale,(z-min[2])*zScale];
   }
   // Each edge of a printable boundary has two oppositely wound triangles.
   // For a thickened sheet also recover its oriented rim before offsetting it.
@@ -151,8 +153,33 @@ const SurfaceGeometry = (() => {
     }
     return {vertices,faces,surfaceLift:-lowest};
   }
-  function solid(mesh,width,relief,thickness,construction='base') {
+  function solid(mesh,width,relief,thickness,construction='base',settings={}) {
     if (![width,relief,thickness].every(v=>Number.isFinite(v)&&v>0)) throw Error('Print dimensions must be positive.');
+    if(mesh.shape==='curve')return SurfaceForms.solidCurve(mesh,width,settings.tubeRadius??2.5,construction==='shell'?thickness:0);
+    if(mesh.shape==='spherical'||mesh.shape==='revolution'){
+      mesh.rim??=implicitEdges(mesh.faces,mesh.vertices.length,false);
+      const vertices=mesh.vertices.map(transform(mesh,width,relief)),faces=mesh.faces.slice();
+      if(construction==='shell'){
+        const scale=width/Math.max(...mesh.max.map((v,k)=>v-mesh.min[k]));
+        if(mesh.shape==='spherical'&&thickness>=2*mesh.minimumRadius*scale)
+          throw Error('The spherical wall reaches the center. Reduce wall thickness or increase the surface size.');
+        return surfaceShell(vertices,faces,mesh.rim,thickness,false);
+      }
+      if(mesh.rim.length){
+        if(mesh.shape==='spherical'||!mesh.periodicV)
+          throw Error('Choose Thickened surface for a partial spherical or revolution surface.');
+        // Full revolutions close their end circles with matching rim vertices.
+        for(const ring of mesh.ends){
+          const ids=new Set(ring),center=vertices.push([0,0,vertices[ring[0]][2]])-1;
+          for(const [a,b] of mesh.rim)if(ids.has(a)&&ids.has(b))faces.push([b,a,center]);
+        }
+      }
+      implicitEdges(faces,vertices.length,true);
+      let volume6=0;
+      for(const [a,b,c] of faces){const normal=cross(vertices[b],vertices[c]);volume6+=vertices[a].reduce((s,v,k)=>s+v*normal[k],0);}
+      if(volume6<0)for(let i=0;i<faces.length;i++)faces[i]=faces[i].slice().reverse();
+      return SurfaceForms.onBed({vertices,faces});
+    }
     if(mesh.shape==='implicit'){
       if(construction==='shell'){
         mesh.rim??=implicitEdges(mesh.faces,mesh.vertices.length,false);

@@ -136,24 +136,25 @@ const SurfaceMath = (() => {
     const left=compile(source.slice(0,split),vars),right=compile(source.slice(split+1),vars);
     return (x,y,z)=>left(x,y,z)-right(x,y,z);
   }
-  function compileParametric(source) {
+  function compileParametric(source,parameters=['u','v'],labels=['x','y','z']) {
     if(source.length>24576) throw Error('Use up to 24576 characters for a parametric surface.');
-    const parameters=['u','v'], locals=Object.create(null), steps=[];
+    const locals=Object.create(null), steps=[];
     let expression=source.trim();
     // Leading assignments give long formulas readable names. Evaluate each once per sample.
     const assignment=/^([a-z][a-z0-9]*)\s*=\s*([^;\n]+)(?:;|\n)\s*/i;
     let match;
     while((match=expression.match(assignment))){
       const name=match[1].toLowerCase();
-      if(['u','v','uv','pi','e','if','piecewise'].includes(name)||Object.hasOwn(functions,name)||Object.hasOwn(locals,name))
+      if([...parameters,parameters.join(''),'pi','e','if','piecewise'].includes(name)||Object.hasOwn(functions,name)||Object.hasOwn(locals,name))
         throw Error('Choose a different name for “'+name+'”.');
       const evaluate=compile(match[2],parameters,locals);
       steps.push({name,evaluate});locals[name]=0;
       expression=expression.slice(match[0].length).trim();
     }
-    expression=expression.replace(/^r\s*\(\s*u\s*,\s*v\s*\)\s*=\s*/i,'').trim();
+    expression=expression.replace(new RegExp('^[rp]\\s*\\(\\s*'+parameters.join('\\s*,\\s*')+'\\s*\\)\\s*=\\s*','i'),'').trim();
+    const hint='Enter ('+labels.join(', ')+'), using '+parameters.join(' and ')+'.';
     if(!expression.startsWith('(')||!expression.endsWith(')'))
-      throw Error('Enter three coordinates as (x, y, z), using u and v.');
+      throw Error(hint);
     const tuple=expression.slice(1,-1),parts=[];
     let start=0,depth=0;
     for(let i=0;i<tuple.length;i++){
@@ -162,11 +163,11 @@ const SurfaceMath = (() => {
       if(tuple[i]===',' && depth===0){parts.push(tuple.slice(start,i));start=i+1;}
     }
     parts.push(tuple.slice(start));
-    if(depth!==0 || parts.length!==3 || parts.some(s=>!s.trim()))
-      throw Error('Enter three coordinates as (x, y, z), using u and v.');
+    if(depth!==0 || parts.length!==labels.length || parts.some(s=>!s.trim()))
+      throw Error(hint);
     const coordinates=parts.map((part,k)=>{
       try{return compile(part,parameters,locals);}
-      catch(err){throw Error('Coordinate '+['x','y','z'][k]+': '+err.message);}
+      catch(err){throw Error('Coordinate '+labels[k]+': '+err.message);}
     });
     return (u,v)=>{
       for(const step of steps) locals[step.name]=step.evaluate(u,v);
@@ -208,6 +209,15 @@ const SurfaceMath = (() => {
   add('sphere','Sphere','Implicit','x^2 + y^2 + z^2 = 1',[-1.2,1.2,-1.2,1.2,-1.2,1.2],'#7da9ff',100,'implicit');
   add('gyroid','Gyroid','Implicit','sin(x)*cos(y) + sin(y)*cos(z) + sin(z)*cos(x) = 0',[-Math.PI,Math.PI,-Math.PI,Math.PI,-Math.PI,Math.PI],'#57d5c7',100,'implicit');
   add('hyperboloid','One-sheet hyperboloid','Implicit','x^2 + y^2 - z^2 = 1',[-2,2,-2,2,-1.5,1.5],'#f38fc0',100,'implicit');
+  add('helix','Helical spring','Curves & tubes','(cos(t), sin(t), t/5)',[0,6*Math.PI],'#f4ae77',100,'curve');
+  add('trefoil-curve','Trefoil tube','Curves & tubes','((2+cos(3*t))*cos(2*t), (2+cos(3*t))*sin(2*t), sin(3*t))',[0,tau],'#ab82ff',100,'curve');
+  add('cinquefoil','Cinquefoil knot','Curves & tubes','((2+0.7*cos(5*t))*cos(2*t), (2+0.7*cos(5*t))*sin(2*t), 0.7*sin(5*t))',[0,tau],'#57d5c7',100,'curve');
+  add('petal-globe','Petal globe','Spherical','1 + 0.22*sin(theta)^3*cos(6*phi)',[0,Math.PI,0,tau],'#f38fc0',100,'spherical');
+  add('harmonic-clover','Harmonic clover','Spherical','1 + 0.28*sin(theta)^2*cos(2*phi)',[0,Math.PI,0,tau],'#7da9ff',100,'spherical');
+  add('rippled-star','Rippled star','Spherical','1 + 0.16*sin(theta)^2*cos(8*phi) + 0.12*cos(6*theta)',[0,Math.PI,0,tau],'#f4ae77',100,'spherical');
+  add('rippled-bowl','Rippled bowl','Revolution','(t, 0.5*t^2 + 0.04*(1-cos(8*pi*t)))',[0,1,0,tau],'#57d5c7',100,'revolution');
+  add('turned-vase','Turned vase','Revolution','(sin(t)*(1+0.15*sin(5*t)), 1-cos(t))',[0,2.6,0,tau],'#ab82ff',100,'revolution');
+  add('revolved-ring','Revolved ring','Revolution','(1.5+0.45*cos(t), 0.45*sin(t))',[0,tau,0,tau],'#f38fc0',100,'revolution');
   const cross = (a,b) => [a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
   const unit = v => { const l=Math.hypot(...v); return v.map(k=>k/l); };
   return {compile,compileImplicit,compileParametric,presets,cross,unit};

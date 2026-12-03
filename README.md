@@ -2,7 +2,23 @@
 
 Surface Lab turns mathematical surfaces into STL meshes for 3D printing. Download and extract this repository, then open **[Surface Lab.html](Surface%20Lab.html)** in your browser. The app runs offline.
 
-Choose from 21 presets or use the selector beside **Expression** to enter a height, parametric, or implicit equation. Adjust the domain and mesh resolution, then drag the preview to orbit. The optimizer can search a height graph for a minimum or maximum using Nelder–Mead, projected gradient descent, or multistage grid search.
+Choose from 30 presets or use the selector beside **Expression** to enter a height, parametric, implicit, curve, spherical, or revolution equation. Adjust the domain and mesh resolution, then drag the preview to orbit. The optimizer can search a height graph for a minimum or maximum using Nelder–Mead, projected gradient descent, or multistage grid search.
+
+## Curves, spherical graphs, and revolutions
+
+| Mode | Editable expression | New presets |
+| --- | --- | --- |
+| Curve & tube | An `(x, y, z)` tuple in `t`, such as `(cos(t), sin(t), t/5)` | Helical spring, Trefoil tube, Cinquefoil knot |
+| Spherical | Positive radius in `theta` and `phi`, such as `1 + 0.22*sin(theta)^3*cos(6*phi)` | Petal globe, Harmonic clover, Rippled star |
+| Revolution | A `(radius, height)` profile in `t`, such as `(t, t^2/2)` | Rippled bowl, Turned vase, Revolved ring |
+
+Curves and revolution profiles also accept named values on preceding lines, like parametric surfaces. Angles are in radians. For spherical graphs, theta runs from the north pole to the south pole (0 to pi); phi is the azimuth (0 to 2*pi). At a pole, radius must be independent of phi. A full azimuth turn must have matching radius at both ends. Revolution profiles rotate around Z, with theta controlling the sweep. Their radius may reach zero at either profile endpoint, joining that end at the axis. Partial spherical domains and revolution sweeps are supported.
+
+In **Export STL**, curves offer **Solid tube** or **Hollow tube**, with an outer radius in millimeters. A hollow tube's wall must be thinner than its outer radius. Open solid tubes have end caps; hollow ones join the walls around an open bore. Matching curve endpoints form a continuous loop. **Tube cross-section** controls how many sides approximate the circle, independently of path resolution.
+
+Spherical and revolution surfaces offer **Thickened surface**, with a wall on both sides of the graph. Open rims are joined, without a block behind the surface. Full spherical surfaces can also export as **Filled solid**. For full revolutions, Filled solid closes the circular end rims with flat caps. Partial sweeps and spherical patches require Thickened surface.
+
+All three modes preserve proportions. Surface size sets the original graph's longest side, so thickness adds to its final dimensions. Curve size sets the centerline's longest side, and tube radius is added in physical millimeters. Tight bends may require a smaller radius or wall. Intersections between distant parts of custom tubes or offset shells are not automatically fused; check the sliced layers before printing.
 
 ## Implicit surfaces
 
@@ -34,3 +50,5 @@ Two saddle meshes are included so you can compare the constructions in a slicer.
 - [Saddle with a 2 mm curved wall](Hyperbolic%20paraboloid%20-%202mm%20shell.stl)
 
 The editable HTML, CSS, and JavaScript are in [surface-lab/dist](surface-lab/dist/). Open its `index.html` to run the source version directly.
+
+Rebuild the offline HTML with `node surface-lab/build.cjs`. Run the geometry regressions with `node --test surface-lab/test/*.test.cjs`; they check the exported float32 STL edges, winding, dimensions, and volumes.

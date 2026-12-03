@@ -16,7 +16,7 @@ const SurfaceRender = (() => {
     const printable=Boolean(options.solid);
     const convert=SurfaceGeometry.transform(mesh,width,relief);
     const physical=printable?options.solid.vertices:mesh.vertices.map(convert);
-    if(mesh.shape==='implicit')relief=physical.reduce((top,p)=>Math.max(top,p[2]),0);
+    if(mesh.shape==='implicit'||mesh.uniform)relief=physical.reduce((top,p)=>Math.max(top,p[2]),0);
     const vertices=physical.map(([x,y,z])=>[x/width,y/width,(z-(relief+base)/2)/width]);
     function raw(x,y,z){
       const depth=-x*sinA+y*cosA;
@@ -70,7 +70,7 @@ const SurfaceRender = (() => {
         ctx.fillStyle='rgb(32,30,38)';ctx.fill();ctx.strokeStyle='rgba('+color.join(',')+',.83)';ctx.lineWidth=.8;
       } else {
         ctx.fillStyle='rgb('+face.join(',')+')';ctx.fill();
-        const meshLines=(options.lines!==false && !printable && mesh.shape!=='implicit');
+        const meshLines=(options.lines!==false && !printable && mesh.shape!=='implicit' && !mesh.uniform);
         ctx.strokeStyle=meshLines?'rgba(39,24,53,'+(mini?.45:.65)+')':ctx.fillStyle;
         ctx.lineWidth=meshLines?(mini?.52:.72):.7;
       }
