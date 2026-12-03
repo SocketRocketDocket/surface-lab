@@ -38,6 +38,12 @@ The Origin Rose definition imports at its original 25 × 576 samples. Helper cal
 
 ## Export a print
 
+**Adaptive meshing** is available in the studio and Export STL. It simplifies the finished print mesh, using fewer triangles in flat areas and retaining more in curved regions. Start with **0.1 mm** detail tolerance; lower values keep more detail. The interface reports the triangle count and estimated STL size savings. **Uniform** retains the original geometry, and switching back does not resample or progressively degrade the source.
+
+Resolution remains the finest available sampling level: increase it first when a feature needs more detail. Adaptive mode uses accumulated plane errors ([quadric error metrics](https://www.cs.cmu.edu/~garland/quadrics/quadrics.html)), so its tolerance is an approximate budget relative to the sampled mesh, not a guaranteed maximum distance from the analytic equation. Thin walls and small tubes automatically tighten that budget. Edge collapses preserve topology; sharp edges, open boundary vertices, and bounding dimensions remain fixed. The implementation rejects collapsed or flipped faces. It does not repair self-intersections or recover features missed during sampling.
+
+With Adaptive enabled, **Wireframe** and **Print mesh** show the same reduced solid used for STL export. For surface modes, **Surface** continues to show the graph. The reducer accepts at most 500,000 starting triangles to limit browser memory use. If a fused Rose or Klein wall exceeds that limit, increase its thickness, reduce sampling where possible, or export with Uniform.
+
 To edit a parametric equation, select **Torus**, **Catenoid**, or **Trefoil knot**, then change the expression. Enter an `(x, y, z)` tuple using `u` and `v`. You can define named values on preceding lines. For example, changing `minor = 0.72` to `minor = 1` in Torus thickens the ring. The preview and STL use the edited coordinates. Open parametric sheets have a wall thickness setting in the export dialog.
 
 1. Select **Export STL** and set the XY span and surface relief in millimeters.

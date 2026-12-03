@@ -153,7 +153,7 @@ const SurfaceGeometry = (() => {
     }
     return {vertices,faces,surfaceLift:-lowest};
   }
-  function solid(mesh,width,relief,thickness,construction='base',settings={}) {
+  function constructSolid(mesh,width,relief,thickness,construction='base',settings={}) {
     if (![width,relief,thickness].every(v=>Number.isFinite(v)&&v>0)) throw Error('Print dimensions must be positive.');
     if(mesh.shape==='curve')return SurfaceForms.solidCurve(mesh,width,settings.tubeRadius??2.5,construction==='shell'?thickness:0);
     if(mesh.shape==='spherical'||mesh.shape==='revolution'){
@@ -238,6 +238,25 @@ const SurfaceGeometry = (() => {
       if(volume6<0) return {vertices,faces:faces.map(([a,b,c])=>[a,c,b])};
     }
     return {vertices,faces};
+  }
+  const adaptiveCache=new WeakMap();
+  function solid(mesh,width,relief,thickness,construction='base',settings={}){
+    if(settings.meshing!=='adaptive')return constructSolid(mesh,width,relief,thickness,construction,settings);
+    const requested=settings.tolerance??.1;
+    if(!Number.isFinite(requested)||requested<=0||requested>5)
+      throw Error('Use an adaptive detail tolerance greater than 0 and at most 5 mm.');
+    const key=[width,relief,thickness,construction,settings.tubeRadius??2.5,requested].join(',');
+    const cached=adaptiveCache.get(mesh);if(cached?.key===key)return cached.solid;
+    // Tighten the error budget for thin walls and small tubes. Simplification
+    // operates on the finished solid, so inner and outer walls stay separate.
+    const hasWall=construction==='shell'||!mesh.shape||mesh.twisted||mesh.collapsedBoundary||mesh.radialWall||
+      !['curve','spherical','revolution','implicit'].includes(mesh.shape)&&(!mesh.periodicU||!mesh.periodicV);
+    let tolerance=hasWall?Math.min(requested,thickness/10):requested;
+    if(mesh.shape==='curve')tolerance=Math.min(tolerance,(settings.tubeRadius??2.5)/10);
+    const base=constructSolid(mesh,width,relief,thickness,construction,settings);
+    const result=SurfaceAdaptive.reduce(base,tolerance);
+    result.adaptive.requestedTolerance=requested;
+    adaptiveCache.set(mesh,{key,solid:result});return result;
   }
   function binarySTL(mesh,name) {
     const buffer=new ArrayBuffer(84+mesh.faces.length*50), view=new DataView(buffer);

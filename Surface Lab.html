@@ -18,6 +18,7 @@ dialog{padding:23px;width:min(470px,calc(100% - 30px));max-height:88dvh;overflow
 .print-fields #widthName{color:inherit}
 .shell-hint{grid-column:1/-1;font-size:12px;line-height:1.5;color:var(--muted);margin:0}
 .expr-box textarea.parametric-expression{max-height:none}
+.adaptive-controls .field-title+.field-title{margin-top:12px}.adaptive-controls input{width:82px;text-align:right}#meshSavings{color:var(--lime)}
 .file-actions{display:flex;gap:8px;align-items:center}.file-actions button{white-space:nowrap}#importError{margin:-6px 0 12px}
 @media(max-width:560px){.page-heading:has(.file-actions){flex-wrap:wrap}.file-actions{flex-wrap:wrap}}
 </style>
@@ -686,6 +687,139 @@ const SurfaceForms=(()=>{
   }
   return {sampleCurve,sampleRadial,solidCurve,onBed};
 })();
+</script><script>// Curvature-sensitive simplification using accumulated, unweighted plane quadrics.
+// See Garland & Heckbert: https://www.cs.cmu.edu/~garland/quadrics/quadrics.html
+// Only existing mesh edges collapse. Link tests preserve topology; sharp edges,
+// boundary vertices, and dimension extrema remain fixed.
+const SurfaceAdaptive=(()=>{
+  const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+  const sub=(a,b)=>a.map((v,k)=>v-b[k]),dot=(a,b)=>a.reduce((s,v,k)=>s+v*b[k],0);
+  class Heap {
+    data=[];
+    less(a,b){return a.cost<b.cost||a.cost===b.cost&&a.key<b.key;}
+    push(item){
+      const a=this.data;let i=a.length;a.push(item);
+      while(i){const p=(i-1)>>1;if(!this.less(item,a[p]))break;a[i]=a[p];i=p;}a[i]=item;
+    }
+    pop(){
+      const a=this.data,first=a[0],last=a.pop();if(!a.length)return first;
+      let i=0;
+      while(i*2+1<a.length){
+        let c=i*2+1;if(c+1<a.length&&this.less(a[c+1],a[c]))c++;
+        if(!this.less(a[c],last))break;a[i]=a[c];i=c;
+      }
+      a[i]=last;return first;
+    }
+  }
+  function reduce(mesh,tolerance){
+    if(!Number.isFinite(tolerance)||tolerance<=0||tolerance>5)throw Error('Use an adaptive detail tolerance greater than 0 and at most 5 mm.');
+    if(mesh.faces.length>500000)throw Error('Adaptive meshing supports up to 500,000 starting triangles. Lower sampling resolution, increase a fused wall’s thickness, or choose Uniform.');
+    const count=mesh.vertices.length,faces=mesh.faces.map(f=>f.slice());
+    const points=mesh.vertices.map(p=>p.map(Math.fround)),low=[Infinity,Infinity,Infinity],high=low.map(v=>-v);
+    for(const p of points)for(let k=0;k<3;k++){
+      if(!Number.isFinite(p[k]))throw Error('The print mesh has a nonfinite coordinate.');
+      low[k]=Math.min(low[k],p[k]);high[k]=Math.max(high[k],p[k]);
+    }
+    const center=low.map((v,k)=>(v+high[k])/2),span=Math.max(...high.map((v,k)=>v-low[k]));
+    const lo=low.map((v,k)=>v-center[k]),hi=high.map((v,k)=>v-center[k]);
+    for(const p of points)for(let k=0;k<3;k++)p[k]-=center[k];
+    const adj=Array.from({length:count},()=>new Set()),quad=Array.from({length:count},()=>new Float64Array(10));
+    const normals=[],locked=new Uint8Array(count),removed=new Uint8Array(count),revision=new Uint32Array(count),edges=new Map();
+    const key=(a,b)=>Math.min(a,b)*count+Math.max(a,b),normal=([a,b,c])=>cross(sub(points[b],points[a]),sub(points[c],points[a]));
+    for(let i=0;i<faces.length;i++){
+      const face=faces[i],n=normal(face),length=Math.hypot(...n);
+      if(!(length>0))throw Error('The starting mesh has a collapsed triangle. Adjust the equation, resolution or print dimensions.');
+      normals.push(n);
+      const [a,b,c]=n.map(v=>v/length),d=-(a*points[face[0]][0]+b*points[face[0]][1]+c*points[face[0]][2]);
+      const q=[a*a,a*b,a*c,a*d,b*b,b*c,b*d,c*c,c*d,d*d];
+      for(const v of face){adj[v].add(i);for(let k=0;k<10;k++)quad[v][k]+=q[k];}
+      for(let j=0;j<3;j++){
+        const a=face[j],b=face[(j+1)%3],id=key(a,b),prior=edges.get(id);
+        if(prior===undefined)edges.set(id,i);
+        else{
+          if(prior<0)throw Error('Adaptive meshing needs a manifold mesh. Adjust the expression or print construction.');
+          const prev=normals[prior];
+          if(dot(n,prev)<Math.SQRT1_2*length*Math.hypot(...prev))locked[a]=locked[b]=1;
+          edges.set(id,-1);
+        }
+      }
+    }
+    for(const [id,f] of edges)if(f>=0)locked[Math.floor(id/count)]=locked[id%count]=1;
+    // Six witnesses preserve the original float32 bounding box without locking
+    // every vertex of a planar surface or cap.
+    for(let k=0;k<3;k++)for(const bound of [lo[k],hi[k]]){
+      const i=points.findIndex(p=>p[k]===bound);if(i>=0)locked[i]=1;
+    }
+    const heap=new Heap(),limit=tolerance*tolerance,areaFloor=span**4*1e-24;
+    const cost=(q,[x,y,z])=>Math.max(0,q[0]*x*x+2*q[1]*x*y+2*q[2]*x*z+2*q[3]*x+
+      q[4]*y*y+2*q[5]*y*z+2*q[6]*y+q[7]*z*z+2*q[8]*z+q[9]);
+    function candidate(a,b){
+      if(a>b){const t=a;a=b;b=t;}
+      if(removed[a]||removed[b]||locked[a]&&locked[b])return;
+      const q=quad[a].map((v,k)=>v+quad[b][k]);
+      let options;
+      if(locked[a]||locked[b])options=[points[locked[a]?a:b]];
+      else{
+        options=[points[a].map((v,k)=>(v+points[b][k])/2),points[a],points[b]];
+        const aa=q[4]*q[7]-q[5]*q[5],ab=q[2]*q[5]-q[1]*q[7],ac=q[1]*q[5]-q[2]*q[4];
+        const bb=q[0]*q[7]-q[2]*q[2],bc=q[1]*q[2]-q[0]*q[5],cc=q[0]*q[4]-q[1]*q[1];
+        const det=q[0]*aa+q[1]*ab+q[2]*ac;
+        if(Math.abs(det)>1e-10*Math.max(q[0],q[4],q[7])**3)
+          options.push([-(aa*q[3]+ab*q[6]+ac*q[8])/det,-(ab*q[3]+bb*q[6]+bc*q[8])/det,-(ac*q[3]+bc*q[6]+cc*q[8])/det]);
+      }
+      let best=null,error=Infinity;
+      for(const option of options){
+        const p=option.map((v,k)=>Math.fround(Math.max(low[k],Math.min(high[k],v+center[k])))-center[k]);
+        const e=cost(q,p);if(e<error){best=p;error=e;}
+      }
+      if(error<=limit)heap.push({a,b,key:key(a,b),cost:error,p:best,ra:revision[a],rb:revision[b]});
+    }
+    for(const id of edges.keys())candidate(Math.floor(id/count),id%count);
+    edges.clear();
+    function neighbors(a){
+      const set=new Set();
+      for(const f of adj[a])for(const v of faces[f])if(v!==a)set.add(v);
+      return set;
+    }
+    let collapses=0;
+    while(heap.data.length){
+      const item=heap.pop();let {a,b}=item;const p=item.p;
+      if(removed[a]||removed[b]||revision[a]!==item.ra||revision[b]!==item.rb)continue;
+      if(locked[b]){const t=a;a=b;b=t;}
+      const common=[...adj[a]].filter(f=>adj[b].has(f));
+      if(!common.length||common.length>2)continue;
+      const na=neighbors(a),nb=neighbors(b),opposite=new Set(common.flatMap(f=>faces[f].filter(v=>v!==a&&v!==b)));
+      const shared=[...na].filter(v=>nb.has(v));
+      if(shared.length!==opposite.size||shared.some(v=>!opposite.has(v)))continue;
+      const affected=new Set([...adj[a],...adj[b]]),unique=new Set();let safe=true;
+      for(const f of affected){
+        if(common.includes(f))continue;
+        const ids=faces[f].map(v=>v===b?a:v),stamp=ids.slice().sort((a,b)=>a-b).join(',');
+        if(unique.has(stamp)){safe=false;break;}unique.add(stamp);
+        const [u,v,w]=ids.map(i=>i===a?p:points[i]),n=cross(sub(v,u),sub(w,u)),old=normals[f],area2=dot(n,n);
+        if(!(area2>areaFloor)||dot(n,old)<=.2*Math.sqrt(area2*dot(old,old))){safe=false;break;}
+      }
+      if(!safe)continue;
+      for(const f of affected)for(const v of faces[f])adj[v].delete(f);
+      points[a]=p;removed[b]=1;revision[a]++;revision[b]++;
+      for(let k=0;k<10;k++)quad[a][k]+=quad[b][k];
+      for(const f of affected){
+        if(common.includes(f)){faces[f]=null;continue;}
+        faces[f]=faces[f].map(v=>v===b?a:v);normals[f]=normal(faces[f]);
+        for(const v of faces[f])adj[v].add(f);
+      }
+      collapses++;
+      for(const v of neighbors(a))candidate(a,v);
+    }
+    const vertices=[],result=[],mapping=new Map();
+    for(const face of faces)if(face)result.push(face.map(i=>{
+      if(!mapping.has(i))mapping.set(i,vertices.push(points[i].map((v,k)=>Math.fround(v+center[k])))-1);
+      return mapping.get(i);
+    }));
+    return {...mesh,vertices,faces:result,adaptive:{before:mesh.faces.length,after:result.length,tolerance,collapses}};
+  }
+  return {reduce};
+})();
 </script><script>const SurfaceGeometry = (() => {
   const {compile,compileParametric,cross} = SurfaceMath;
   function validateGrid(n,nv){
@@ -841,7 +975,7 @@ const SurfaceForms=(()=>{
     }
     return {vertices,faces,surfaceLift:-lowest};
   }
-  function solid(mesh,width,relief,thickness,construction='base',settings={}) {
+  function constructSolid(mesh,width,relief,thickness,construction='base',settings={}) {
     if (![width,relief,thickness].every(v=>Number.isFinite(v)&&v>0)) throw Error('Print dimensions must be positive.');
     if(mesh.shape==='curve')return SurfaceForms.solidCurve(mesh,width,settings.tubeRadius??2.5,construction==='shell'?thickness:0);
     if(mesh.shape==='spherical'||mesh.shape==='revolution'){
@@ -926,6 +1060,25 @@ const SurfaceForms=(()=>{
       if(volume6<0) return {vertices,faces:faces.map(([a,b,c])=>[a,c,b])};
     }
     return {vertices,faces};
+  }
+  const adaptiveCache=new WeakMap();
+  function solid(mesh,width,relief,thickness,construction='base',settings={}){
+    if(settings.meshing!=='adaptive')return constructSolid(mesh,width,relief,thickness,construction,settings);
+    const requested=settings.tolerance??.1;
+    if(!Number.isFinite(requested)||requested<=0||requested>5)
+      throw Error('Use an adaptive detail tolerance greater than 0 and at most 5 mm.');
+    const key=[width,relief,thickness,construction,settings.tubeRadius??2.5,requested].join(',');
+    const cached=adaptiveCache.get(mesh);if(cached?.key===key)return cached.solid;
+    // Tighten the error budget for thin walls and small tubes. Simplification
+    // operates on the finished solid, so inner and outer walls stay separate.
+    const hasWall=construction==='shell'||!mesh.shape||mesh.twisted||mesh.collapsedBoundary||mesh.radialWall||
+      !['curve','spherical','revolution','implicit'].includes(mesh.shape)&&(!mesh.periodicU||!mesh.periodicV);
+    let tolerance=hasWall?Math.min(requested,thickness/10):requested;
+    if(mesh.shape==='curve')tolerance=Math.min(tolerance,(settings.tubeRadius??2.5)/10);
+    const base=constructSolid(mesh,width,relief,thickness,construction,settings);
+    const result=SurfaceAdaptive.reduce(base,tolerance);
+    result.adaptive.requestedTolerance=requested;
+    adaptiveCache.set(mesh,{key,solid:result});return result;
   }
   function binarySTL(mesh,name) {
     const buffer=new ArrayBuffer(84+mesh.faces.length*50), view=new DataView(buffer);
@@ -1132,7 +1285,7 @@ const SurfaceForms=(()=>{
   const number=v=>new Intl.NumberFormat('en-US',{maximumFractionDigits:3}).format(v);
   const integer=v=>new Intl.NumberFormat('en-US').format(v);
   const value=id=>$(id).valueAsNumber;
-  const config=()=>({width:value('width'),relief:value('relief'),base:value('base'),tubeRadius:value('tubeRadius'),construction:$('construction').value});
+  const config=()=>({width:value('width'),relief:value('relief'),base:value('base'),tubeRadius:value('tubeRadius'),construction:$('construction').value,meshing:$('meshing').value,tolerance:value('tolerance')});
   let originalPreset,importVersion=0;
   const newForm=p=>['curve','spherical','revolution'].includes(p.shape);
   const equationMode=p=>p.shape==='implicit'||newForm(p)?p.shape:p.shape?'parametric':'height';
@@ -1140,14 +1293,30 @@ const SurfaceForms=(()=>{
   function toast(message){$('toast').textContent=message;$('toast').classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').classList.remove('show'),2600);}
   function fieldError(id,message){$(id).textContent=message||'';$(id).hidden=!message;}
   function meshSolid(){const c=config();return solid(mesh,c.width,c.relief,c.base,c.construction,c);}
+  const usesPrintMesh=()=>mode==='print'||spec.shape==='curve'||mode==='wire'&&$('meshing').value==='adaptive';
+  function adaptiveSummary(m){
+    if(!m?.adaptive)return 'Adjust print settings to generate the adaptive mesh.';
+    const a=m.adaptive,reduction=100*(1-(84+50*a.after)/(84+50*a.before));
+    return integer(a.after)+' of '+integer(a.before)+' triangles · '+(a.after===a.before?'no reduction at this tolerance':number(reduction)+'% smaller STL')+
+      (a.tolerance<a.requestedTolerance?' · '+number(a.tolerance)+' mm tolerance to protect thin walls.':'.');
+  }
+  function adaptiveControls(){
+    const adaptive=$('meshing').value==='adaptive';
+    $('toleranceLabel').hidden=!adaptive;$('tolerance').disabled=!adaptive;
+    $('adaptiveHint').hidden=!adaptive;$('meshSavings').hidden=!adaptive;
+    $('exportMeshing').value=$('meshing').value;
+    $('exportTolerance').value=$('tolerance').value;
+    $('exportToleranceLabel').hidden=!adaptive;$('exportTolerance').disabled=!adaptive;
+    $('exportSavings').hidden=!adaptive;
+  }
   function updateFaceCount(){
-    const displayed=mode==='print'||spec.shape==='curve'?printMesh:mesh;
+    const displayed=usesPrintMesh()?printMesh:mesh;
     $('faceCount').textContent=displayed?integer(displayed.faces.length)+' triangles':'Adjust print settings';
   }
   function drawMain(){
     if(!mesh)return;
-    const c=config(), previewPrint=mode==='print'&&valid;
-    draw($('plot'),mesh,{...camera,...c,color,mode,base:previewPrint&&printMesh&&!spec.shape?c.base:0,solid:previewPrint||spec.shape==='curve'&&valid?printMesh:null,path:result?.path,fn});
+    const c=config(), previewPrint=usesPrintMesh()&&valid;
+    draw($('plot'),mesh,{...camera,...c,color,mode,base:previewPrint&&printMesh&&!spec.shape?c.base:0,solid:previewPrint?printMesh:null,path:result?.path,fn});
   }
   function redraw(){cancelAnimationFrame(redrawId);redrawId=requestAnimationFrame(drawMain);}
   function resetCamera(){Object.assign(camera,{az:-.67,el:.43,zoom:1});$('view').value='orbit';redraw();}
@@ -1215,6 +1384,7 @@ const SurfaceForms=(()=>{
   function refreshPrintMesh(){
     try{printMesh=meshSolid();fieldError('error','');}
     catch(err){printMesh=null;fieldError('error',err.message+' Open Export STL to adjust the settings.');}
+    $('meshSavings').textContent=adaptiveSummary(printMesh);
     updateFaceCount();
   }
   function choose(p,readyMesh){
@@ -1235,6 +1405,7 @@ const SurfaceForms=(()=>{
     }[type]??'';
     $('tubeSidesField').hidden=!curve;$('tubeSides').value=p.tubeSides??24;
     $('width').value=100;$('relief').value=p.relief;$('base').value=curve?1:2;$('tubeRadius').value=2.5;
+    $('meshing').value='uniform';$('tolerance').value=.1;adaptiveControls();
     $('resolution').min=implicit?8:curve?32:p.grid?4:16;$('resolution').max=implicit?48:curve?512:p.grid?Math.max(256,...p.grid):128;$('resolution').step=curve?16:p.grid?1:4;
     $('resolution').value=implicit?24:curve?192:p.grid?Math.max(...p.grid):64;$('construction').value=form&&!curve?'shell':'base';
     domainControls();colorControls();resetStart();resetCamera();refresh(readyMesh);setOptimizer(optimizing);
@@ -1247,6 +1418,13 @@ const SurfaceForms=(()=>{
   };
   $('resolution').oninput=()=>refresh();
   $('tubeSides').onchange=()=>{spec.tubeSides=Number($('tubeSides').value);refresh();};
+  let adaptiveTimer;
+  function adaptiveChanged(){
+    clearTimeout(adaptiveTimer);adaptiveControls();
+    if($('meshing').value==='adaptive')$('meshSavings').textContent='Building adaptive mesh…';
+    adaptiveTimer=setTimeout(()=>{if(valid){refreshPrintMesh();redraw();}},180);
+  }
+  $('meshing').onchange=adaptiveChanged;$('tolerance').oninput=adaptiveChanged;
   $('resetControls').onclick=()=>{choose(originalPreset);toast('Surface defaults restored');};
   $('importButton').onclick=()=>$('originFile').click();
   $('originFile').onchange=async()=>{
@@ -1337,6 +1515,14 @@ const SurfaceForms=(()=>{
     $('thicknessName').textContent=mesh.radialWall?'Radial wall':spec.shape||shell?'Wall thickness':'Base thickness';
     $('widthName').textContent=curve?'Curve longest side':form?'Surface longest side':shell?'Graph XY span':'Longest XY side';
   }
+  let exportTimer;
+  function queueExport(){
+    clearTimeout(exportTimer);
+    if($('meshing').value!=='adaptive'){updateExport();return;}
+    $('download').disabled=true;$('dimensions').textContent='Calculating…';$('fileSize').textContent='—';
+    $('exportSavings').textContent='Building adaptive mesh…';fieldError('exportError','');
+    exportTimer=setTimeout(()=>{if($('exportDialog').open)updateExport();},180);
+  }
   function updateExport(){
     try{
       if(!$('exportForm').checkValidity())throw Error('Enter print dimensions within the indicated ranges.');
@@ -1344,10 +1530,12 @@ const SurfaceForms=(()=>{
       for(const p of m.vertices)for(let k=0;k<3;k++){min[k]=Math.min(min[k],p[k]);max[k]=Math.max(max[k],p[k]);}
       $('dimensions').textContent=max.map((v,k)=>number(v-min[k])).join(' × ')+' mm';
       $('fileSize').textContent=integer(m.faces.length)+' faces · '+number((84+50*m.faces.length)/1e6)+' MB';
+      $('exportSavings').textContent=adaptiveSummary(m);
       draw($('exportCanvas'),mesh,{mini:true,...c,color,solid:m,base:!spec.shape?c.base:0});
       fieldError('exportError','');$('download').disabled=false;return m;
     }catch(err){
       fieldError('exportError',err.message);$('download').disabled=true;$('dimensions').textContent='—';$('fileSize').textContent='—';
+      $('exportSavings').textContent='Adjust print settings to generate the adaptive mesh.';
       const canvas=$('exportCanvas');canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height);
       return null;
     }
@@ -1355,22 +1543,26 @@ const SurfaceForms=(()=>{
   $('exportButton').onclick=()=>{
     if(!valid)return;
     savedPrintSettings=config();$('exportName').textContent=name();
-    showConstructionFields();
-    $('exportDialog').showModal();updateExport();
+    showConstructionFields();adaptiveControls();
+    $('exportDialog').showModal();queueExport();
   };
-  for(const id of ['width','relief','base','tubeRadius'])$(id).oninput=updateExport;
-  $('construction').onchange=()=>{showConstructionFields();updateExport();};
+  for(const id of ['width','relief','base','tubeRadius'])$(id).oninput=queueExport;
+  $('construction').onchange=()=>{showConstructionFields();queueExport();};
+  $('exportMeshing').onchange=()=>{$('meshing').value=$('exportMeshing').value;adaptiveControls();queueExport();};
+  $('exportTolerance').oninput=()=>{$('tolerance').value=$('exportTolerance').value;queueExport();};
   $('exportDialog').addEventListener('close',()=>{
+    clearTimeout(exportTimer);
     if(!savedPrintSettings)return;
     for(const [id,v] of Object.entries(savedPrintSettings))$(id).value=v;
-    $('base').disabled=false;$('relief').disabled=false;refreshPrintMesh();redraw();
+    $('base').disabled=false;$('relief').disabled=false;adaptiveControls();refreshPrintMesh();redraw();
   });
   $('exportForm').onsubmit=e=>{
     e.preventDefault();const m=updateExport();if(!m)return;
     try{
       const file=binarySTL(m,name());const url=URL.createObjectURL(new Blob([file],{type:'model/stl'}));
       const shell=(!spec.shape||spec.shape==='implicit'||newForm(spec))&&$('construction').value==='shell';
-      const suffix=(spec.shape==='curve'?'-radius-'+value('tubeRadius')+'mm':'')+(shell?'-wall-'+value('base')+'mm':'');
+      const suffix=(spec.shape==='curve'?'-radius-'+value('tubeRadius')+'mm':'')+(shell?'-wall-'+value('base')+'mm':'')+
+        ($('meshing').value==='adaptive'?'-adaptive':'');
       const a=document.createElement('a');a.href=url;a.download=(presetId||'custom-surface')+'-'+value('width')+'mm'+suffix+'.stl';
       document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
       savedPrintSettings=config();$('exportDialog').close();toast('STL export ready · '+integer(m.faces.length)+' triangles');
@@ -1434,6 +1626,12 @@ const SurfaceForms=(()=>{
         <div class="control-section"><div class="field-title">Domain <span class="muted mini-label" id="domainHint">MIN / MAX</span></div><div id="domainInputs"></div></div>
         <div class="control-section"><label class="field-title" for="resolution">Mesh resolution <output id="resValue" class="value-chip"></output></label><input type="range" id="resolution" min="16" max="128" step="4" value="64"><div class="range-ends"><span>Coarse</span><span>Fine</span></div></div>
         <div id="tubeSidesField" class="control-section" hidden><label class="field-title" for="tubeSides">Tube cross-section<select id="tubeSides"><option value="12">12 sides</option><option value="24" selected>24 sides</option><option value="48">48 sides</option></select></label></div>
+        <div class="control-section adaptive-controls">
+          <label class="field-title" for="meshing">STL meshing<select id="meshing"><option value="uniform">Uniform</option><option value="adaptive">Adaptive</option></select></label>
+          <label id="toleranceLabel" class="field-title" for="tolerance" hidden>Detail tolerance (mm)<input id="tolerance" type="number" min="0.005" max="5" step="any" value="0.1" disabled></label>
+          <p id="adaptiveHint" class="param-note" hidden>Resolution sets the finest available detail. Lower tolerance keeps more triangles. Tolerance estimates deviation from the sampled mesh. Wireframe and Print mesh show the adaptive STL.</p>
+          <p id="meshSavings" class="param-note" role="status" hidden></p>
+        </div>
         <div class="control-section color-row"><span class="field-title">Surface color</span><div class="swatches" id="swatches" role="group" aria-label="Surface color"></div></div>
         <p class="error" id="error" role="alert" hidden></p>
       </div>
@@ -1461,6 +1659,9 @@ const SurfaceForms=(()=>{
     <p id="formPrintHint" class="shell-hint" hidden></p>
     <label><span id="widthName">Longest XY side</span> <span>(mm)</span><input type="number" id="width" min="5" max="1000" step="any" required value="100"></label>
     <label id="reliefLabel">Surface relief <span>(mm)</span><input type="number" id="relief" min="0.1" max="1000" step="any" required value="58"></label>
+    <label>STL meshing<select id="exportMeshing"><option value="uniform">Uniform</option><option value="adaptive">Adaptive</option></select></label>
+    <label id="exportToleranceLabel" hidden>Detail tolerance <span>(mm)</span><input id="exportTolerance" type="number" min="0.005" max="5" step="any" required value="0.1" disabled></label>
+    <p id="exportSavings" class="shell-hint" hidden></p>
     </div>
     <div class="export-summary"><span>Solid dimensions</span><strong id="dimensions"></strong><span>Binary STL</span><strong id="fileSize"></strong></div><p id="exportError" class="error" role="alert" hidden></p>
     <button class="primary full" type="submit" id="download"><i data-icon="download"></i>Download STL</button>
@@ -1477,6 +1678,9 @@ const SurfaceForms=(()=>{
   <details><summary>Supported functions</summary><p>sin, cos, tan, asin, acos, atan, sinh, cosh, tanh, exp, log (natural), log10, sqrt, abs, floor, ceil and sinc take one argument. min, max, pow, hypot, atan2 and rmod take two. sinc(0) is 1.</p></details>
   <h3>Piecewise and Origin formulas</h3><p>Use <code>if(x &lt; 0, -x, x)</code> or <code>x &lt; 0 ? -x : x</code> in a height or coordinate expression. Nest conditions for additional branches. Combine comparisons with <code>&amp;&amp;</code>, <code>||</code> and <code>!</code>.</p><p>Choose <b>Import Origin file</b> to load a 3D parametric Settings definition (.ofp or .xml). Surface Lab translates numeric declarations and coordinate helpers with return and if/else branches. Edit the translated tuple or find Klein bottle in the preset library.</p>
   <h3>Explore the mesh</h3><p>Drag to orbit or scroll to zoom. Focus the preview and use arrow keys or + and − for keyboard control. Wireframe shows sampling density. Print mesh shows the solid geometry.</p>
+  <h3>Adaptive meshing</h3><p>Choose <b>Adaptive</b> under STL meshing in the studio or export dialog. Start with a detail tolerance of <b>0.1 mm</b>. Flat areas lose more triangles while curved areas retain detail. The triangle count and estimated STL savings update with your settings. Lower tolerance retains more detail; higher tolerance usually creates smaller files.</p>
+  <p>Mesh resolution still sets the finest detail available. Increase it to capture small features before simplifying. Tolerance is an approximate error budget relative to that sampled mesh, not a guaranteed distance from the exact equation. Thin walls and small tubes automatically use a tighter budget. Sharp edges, open boundaries, and overall dimensions are preserved. With Adaptive enabled, Wireframe and Print mesh show the reduced printable solid. For surface modes, Surface shows the original graph.</p>
+  <p>The adaptive reducer accepts up to 500,000 starting triangles. For larger meshes, reduce sampling resolution, increase a fused wall’s thickness, or use Uniform. Adaptive meshing does not repair self-intersections.</p>
   <h3>Find an extremum</h3><p>In Optimizer, choose a method and starting point. Gradient descent follows the local slope, Nelder–Mead moves a triangle, and grid search refines the best sampled region. Results are bounded numerical estimates. <a href="https://www.sfu.ca/~ssurjano/optimization.html" target="_blank" rel="noreferrer">Optimization test functions ↗</a></p>
   <h3>Prepare a print</h3><p>For a height graph, open Export STL and choose Flat base or Thickened surface. A thickened surface adds half the wall thickness to each side along the local normal, then joins the edges. The XY span and relief set the size of the original graph. Check Solid dimensions for the final size. The catenoid uses a radial wall, and closed parametric shapes export as solids. Import the STL in millimeters and check orientation and supports in your slicer.</p>
 </div></dialog>
