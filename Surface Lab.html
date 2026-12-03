@@ -22,6 +22,8 @@ dialog{padding:23px;width:min(470px,calc(100% - 30px));max-height:88dvh;overflow
 .flow-controls textarea{display:block;width:100%;resize:vertical;background:#121516;color:var(--ink);border:1px solid #3a3e40;border-radius:5px;padding:9px;margin-top:8px;font:12px/1.6 ui-monospace,Consolas,monospace}.flow-controls .field-title:not(:first-child),#streamControls .field-title{margin-top:12px}.flow-controls input{width:90px}#flowInfo{color:var(--lime)}
 .file-actions{display:flex;gap:8px;align-items:center}.file-actions button{white-space:nowrap}#importError{margin:-6px 0 12px}
 @media(max-width:560px){.page-heading:has(.file-actions){flex-wrap:wrap}.file-actions{flex-wrap:wrap}}
+
+.check-field,.print-fields label.check-field{display:flex;align-items:center;gap:8px;margin-top:12px;font-size:14px}.check-field input,.print-fields .check-field input{width:16px;height:16px;flex:none;margin:0;accent-color:var(--lime)}.fuse-field{grid-column:1/-1}.phase-legend{display:flex;justify-content:space-between;flex-wrap:wrap;font-size:12px;color:var(--muted);margin-top:10px}.phase-legend>div{width:100%;height:9px;border-radius:3px;background:linear-gradient(to right,#2ee6e6,#2e2ee6,#e62ee6,#e62e2e,#e6e62e,#2ee62e,#2ee6e6);margin-bottom:4px}.phase-legend p{width:100%;line-height:1.5;margin:7px 0 0}#complexControls select{max-width:75%}#fusionInfo{color:var(--lime)}
 </style>
   <script>/* The expression compiler and surface library are also used by the mesh checks. */
 const SurfaceMath = (() => {
@@ -260,9 +262,88 @@ const SurfaceMath = (() => {
     {seeds:'0.15, 1, -0.5\n0.15, -1, -0.5\n-0.15, 1, -0.5\n-0.15, -1, -0.5',traceLength:6,direction:'both',tubeRadius:.7,resolution:256});
   Object.assign(add('abc-flow','ABC flow','Vector fields','(sin(z)+cos(y), sin(x)+cos(z), sin(y)+cos(x))',[-4,4,-4,4,-4,4],'#ab82ff',100,'streamline'),
     {seeds:'0.2, 0.3, 0.4\n1.2, 0.8, -0.5\n-0.6, 0.9, 1',traceLength:12,tubeRadius:.5,resolution:256});
+  Object.assign(add('complex-square','Complex paraboloid','Complex functions','z^2',[-2,2,-2,2],'#ab82ff',42,'complex'),{component:'magnitude'});
+  Object.assign(add('complex-roots','Three complex roots','Complex functions','z^3 - 1',[-1.6,1.6,-1.6,1.6],'#f38fc0',42,'complex'),{component:'logmagnitude'});
+  Object.assign(add('complex-exp','Complex exponential','Complex functions','exp(z)',[-1.5,1.5,-Math.PI,Math.PI],'#57d5c7',42,'complex'),{component:'real'});
+  Object.assign(add('complex-sine','Complex sine','Complex functions','sin(z)',[-Math.PI,Math.PI,-1.5,1.5],'#7da9ff',42,'complex'),{component:'imaginary'});
+  Object.assign(add('complex-root','Principal square root','Complex functions','sqrt(z)',[-2,2,-2,2],'#f4ae77',32,'complex'),{component:'real'});
+  Object.assign(add('complex-log','Complex logarithm','Complex functions','log(z)',[.15,3,-2,2],'#57d5c7',32,'complex'),{component:'imaginary'});
   const cross = (a,b) => [a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
   const unit = v => { const l=Math.hypot(...v); return v.map(k=>k/l); };
   return {compile,compileImplicit,compileParametric,presets,cross,unit};
+})();
+</script><script>// Complex arithmetic and a small expression parser; no JavaScript evaluation.
+const SurfaceComplex=(()=>{
+  const add=(a,b)=>[a[0]+b[0],a[1]+b[1]],sub=(a,b)=>[a[0]-b[0],a[1]-b[1]];
+  const mul=(a,b)=>[a[0]*b[0]-a[1]*b[1],a[0]*b[1]+a[1]*b[0]];
+  const div=(a,b)=>{
+    const s=Math.max(Math.abs(b[0]),Math.abs(b[1]));
+    if(!s)return [NaN,NaN];
+    const x=b[0]/s,y=b[1]/s,d=x*x+y*y;
+    return [(a[0]/s*x+a[1]/s*y)/d,(a[1]/s*x-a[0]/s*y)/d];
+  };
+  const abs=a=>Math.hypot(...a),arg=a=>a[0]===0&&a[1]===0?0:Math.atan2(a[1]===0?0:a[1],a[0]);
+  const log=a=>[Math.log(abs(a)),arg(a)],exp=a=>{const r=Math.exp(a[0]);return [r*Math.cos(a[1]),r*Math.sin(a[1])];};
+  function pow(a,b){
+    if(b[1]===0&&Number.isInteger(b[0])&&Math.abs(b[0])<=1024){
+      let n=Math.abs(b[0]),v=[1,0],p=a;
+      while(n){if(n%2)v=mul(v,p);n=Math.floor(n/2);if(n)p=mul(p,p);}
+      return b[0]<0?div([1,0],v):v;
+    }
+    if(abs(a)===0&&b[1]===0&&b[0]>0)return [0,0];
+    return exp(mul(b,log(a)));
+  }
+  const sin=a=>[Math.sin(a[0])*Math.cosh(a[1]),Math.cos(a[0])*Math.sinh(a[1])];
+  const cos=a=>[Math.cos(a[0])*Math.cosh(a[1]),-Math.sin(a[0])*Math.sinh(a[1])];
+  const sinh=a=>[Math.sinh(a[0])*Math.cos(a[1]),Math.cosh(a[0])*Math.sin(a[1])];
+  const cosh=a=>[Math.cosh(a[0])*Math.cos(a[1]),Math.sinh(a[0])*Math.sin(a[1])];
+  const functions={sin,cos,tan:a=>div(sin(a),cos(a)),sinh,cosh,tanh:a=>div(sinh(a),cosh(a)),exp,log,ln:log,
+    log10:a=>log(a).map(v=>v/Math.LN10),sqrt:a=>pow(a,[.5,0]),abs:a=>[abs(a),0],arg:a=>[arg(a),0],
+    re:a=>[a[0],0],im:a=>[a[1],0],conj:a=>[a[0],-a[1]],sinc:a=>abs(a)<1e-12?[1,0]:div(sin(a),a),pow};
+  function compile(source){
+    const clean=source.trim().toLowerCase().replace(/^f\s*\(\s*z\s*\)\s*=\s*/,'')
+      .replaceAll('π','pi').replaceAll('²','^2').replaceAll('³','^3').replaceAll('−','-').replaceAll('×','*').replaceAll('÷','/').replaceAll('**','^');
+    if(!clean||clean.length>8192)throw Error('Enter a complex expression of up to 8192 characters.');
+    const tokens=clean.match(/(?:\d*\.\d+|\d+\.?\d*)(?:e[+-]?\d+)?|[a-z_][a-z0-9_]*|[^\s]/g)||[];
+    let i=0;
+    function atom(){
+      const t=tokens[i++];
+      if(t==='('){const a=sum();if(tokens[i++]!==')')throw Error('Add a closing parenthesis.');return a;}
+      if(t==='z')return (x,y)=>[x,y];
+      if(t==='x')return x=>[x,0];if(t==='y')return (x,y)=>[y,0];
+      if(t==='i')return ()=>[0,1];if(t==='pi'||t==='e')return ()=>[t==='pi'?Math.PI:Math.E,0];
+      if(t&&/^\d|^\./.test(t)&&Number.isFinite(Number(t)))return ()=>[Number(t),0];
+      if(Object.hasOwn(functions,t)){
+        if(tokens[i++]!=='(')throw Error('Use parentheses after '+t+'.');
+        const a=sum();let b;
+        if(tokens[i]===','){i++;b=sum();}
+        if(tokens[i++]!==')'||(t==='pow')!==Boolean(b))throw Error(t+' takes '+(t==='pow'?'two arguments.':'one argument.'));
+        return b?(x,y)=>functions[t](a(x,y),b(x,y)):(x,y)=>functions[t](a(x,y));
+      }
+      throw Error(t?'Unrecognized complex term “'+t+'”.':'The complex expression is incomplete.');
+    }
+    function power(){const a=atom();if(tokens[i]!=='^')return a;i++;const b=unary();return (x,y)=>pow(a(x,y),b(x,y));}
+    function unary(){
+      if(tokens[i]==='-'){i++;const a=unary();return (x,y)=>a(x,y).map(v=>-v);}
+      if(tokens[i]==='+'){i++;return unary();}return power();
+    }
+    function product(){
+      let a=unary();
+      while(i<tokens.length){
+        const t=tokens[i],implicit=t==='('||/^[a-z]/.test(t);
+        if(!implicit&&t!=='*'&&t!=='/')break;
+        if(!implicit)i++;const left=a,right=unary(),op=t==='/'?div:mul;a=(x,y)=>op(left(x,y),right(x,y));
+      }return a;
+    }
+    function sum(){let a=product();while(tokens[i]==='+'||tokens[i]==='-'){const op=tokens[i++]==='+'?add:sub,left=a,right=product();a=(x,y)=>op(left(x,y),right(x,y));}return a;}
+    const fn=sum();if(i!==tokens.length)throw Error('Check the complex expression near “'+tokens[i]+'”.');return fn;
+  }
+  const components={magnitude:abs,real:a=>a[0],imaginary:a=>a[1],phase:arg,logmagnitude:a=>Math.log1p(abs(a))};
+  function height(a,component='magnitude'){
+    if(!Object.hasOwn(components,component))throw Error('Choose magnitude, real part, imaginary part, phase or log magnitude.');
+    return components[component](a);
+  }
+  return {compile,height,arg};
 })();
 </script><script>// Translate the mathematical subset of Origin's Settings XML into the editable tuple syntax.
 const SurfaceOrigin = (() => {
@@ -418,8 +499,8 @@ const SurfaceContour=(()=>{
     }
     return tri;
   });
-  function extract(field,[nx,ny,nz],origin,step,cap=false){
-    const stride=nx*ny,total=field.length;
+  function extract(field,[nx,ny,nz],origin,step,cap=false,maxFaces=Infinity){
+    const stride=nx*ny,total=nx*ny*nz,sparse=field instanceof Map,value=i=>sparse?field.get(i):field[i];
     const point=i=>[i%nx,Math.floor(i/nx)%ny,Math.floor(i/stride)].map((v,k)=>origin[k]+v*step[k]);
     const vertices=[],faces=[],caps=[],edges=new Map(),nodes=new Map();
     function node(i){
@@ -428,9 +509,9 @@ const SurfaceContour=(()=>{
     }
     function crossing(i,j){
       if(i>j){const swap=i;i=j;j=swap;}
-      const key=i*total+j;
+      const key=total>90000000?i+','+j:i*total+j;
       if(edges.has(key))return edges.get(key);
-      const a=Math.abs(field[i]),b=Math.abs(field[j]);
+      const a=Math.abs(value(i)),b=Math.abs(value(j));
       // The ratio stays finite even when the sum of two finite values would overflow.
       const ratio=a<b?a/b:b/a,t=a<b?ratio/(1+ratio):1/(1+ratio);
       // Near-node crossings would otherwise collapse when STL rounds to float32.
@@ -448,18 +529,25 @@ const SurfaceContour=(()=>{
     }
     const offsets=[0,1,nx,nx+1,stride,stride+1,stride+nx,stride+nx+1];
     const tets=tetrahedra.map(t=>t.map(k=>offsets[k]));
-    for(let z=0;z<nz-1;z++)for(let y=0;y<ny-1;y++)for(let x=0;x<nx-1;x++){
-      const base=z*stride+y*nx+x,negative=field[base]<0;
-      if(offsets.every(d=>(field[base+d]<0)===negative))continue;
+    function cell(base){
+      const negative=value(base)<0;
+      if(offsets.every(d=>(value(base+d)<0)===negative))return;
       for(const tet of tets){
-        let mask=0;for(let k=0;k<4;k++)if(field[base+tet[k]]<0)mask|=1<<k;
+        let mask=0;for(let k=0;k<4;k++)if(value(base+tet[k])<0)mask|=1<<k;
         for(const tri of cases[mask]){
           const ids=tri.map(([i,j])=>crossing(base+tet[i],base+tet[j]));
           face(faces,...ids);
         }
       }
       if(cap&&faces.length>200000)throw Error('Too many crossings for this mesh. Reduce the resolution or narrow the domain.');
+      if(faces.length>maxFaces)throw Error('The fused mesh is too large. Increase fusion cell size or simplify the model.');
     }
+    if(sparse){
+      if(cap)throw Error('Sparse contour fields must enclose their entire boundary.');
+      // Fusion stores a band wider than a cell diagonal. Every cell crossing
+      // the true boundary has all eight corners present; do not cap the band.
+      for(const base of field.keys())if(base%nx<nx-1&&Math.floor(base/nx)%ny<ny-1&&Math.floor(base/stride)<nz-1&&offsets.every(d=>field.has(base+d)))cell(base);
+    }else for(let z=0;z<nz-1;z++)for(let y=0;y<ny-1;y++)for(let x=0;x<nx-1;x++)cell(z*stride+y*nx+x);
     const surfaceCount=vertices.length;
     if(cap&&faces.length){
       // Clip each outward-facing box triangle to the negative side. Use exactly
@@ -890,6 +978,106 @@ const SurfaceFlow=(()=>{
   }
   return {sample,integrate,seeds};
 })();
+</script><script>// Sample the union of oriented solids, then extract one conforming boundary.
+// A positive winding count means material, including overlapping components;
+// inward-facing bore walls subtract only the interior of their own tube.
+const SurfaceFusion=(()=>{
+  const sq=v=>v.reduce((s,x)=>s+x*x,0),sub=(a,b)=>a.map((v,k)=>v-b[k]),dot=(a,b)=>a.reduce((s,v,k)=>s+v*b[k],0);
+  function grid(points,step,padding=0){
+    if(!Number.isFinite(step)||step<.02||step>5)throw Error('Use a fusion cell size from 0.02 to 5 mm.');
+    const lo=[Infinity,Infinity,Infinity],hi=lo.map(v=>-v);
+    for(const p of points)for(let k=0;k<3;k++){lo[k]=Math.min(lo[k],p[k]);hi[k]=Math.max(hi[k],p[k]);}
+    // Nonintegral padding avoids systematically placing vertices on sample nodes.
+    const origin=lo.map(v=>v-padding-2.371*step),dims=hi.map((v,k)=>Math.ceil((v-lo[k]+2*padding)/step)+6);
+    const total=dims.reduce((a,b)=>a*b,1);
+    if(!Number.isFinite(total)||total>1000000000||Math.max(...dims)>2048)
+      throw Error('Fusion needs too many cells. Increase Fusion cell size, reduce print size, or use thicker tubes/walls.');
+    return {origin,dims,total,step,sparse:total>4000000};
+  }
+  function distances(mesh,g,band){
+    const {origin,dims:[nx,ny,nz],step,total,sparse}=g,stride=nx*ny,field=sparse?new Map():new Float32Array(total).fill(band*band);
+    let work=0;
+    for(const face of mesh.faces){
+      const [a,b,c]=face.map(i=>mesh.vertices[i]),e=sub(b,a),f=sub(c,a),bc=sub(c,b),normal=SurfaceMath.cross(e,f);
+      const ee=sq(e),ff=sq(f),gg=sq(bc),ef=dot(e,f),area=sq(normal);
+      if(!area)continue;
+      const low=a.map((v,k)=>Math.max(0,Math.ceil((Math.min(v,b[k],c[k])-band-origin[k])/step)));
+      const high=a.map((v,k)=>Math.min(g.dims[k]-1,Math.floor((Math.max(v,b[k],c[k])+band-origin[k])/step)));
+      work+=high.reduce((v,h,k)=>v*Math.max(0,h-low[k]+1),1);
+      if(work>180000000)throw Error('Fusion is too detailed for this mesh. Increase cell size or reduce source resolution.');
+      const segment=(p,v,length)=>{const t=length?Math.max(0,Math.min(1,dot(p,v)/length)):0;return sq(p.map((x,k)=>x-t*v[k]));};
+      for(let z=low[2];z<=high[2];z++)for(let y=low[1];y<=high[1];y++)for(let x=low[0];x<=high[0];x++){
+        const p=[origin[0]+x*step-a[0],origin[1]+y*step-a[1],origin[2]+z*step-a[2]];
+        const de=dot(p,e),df=dot(p,f),s=ff*de-ef*df,t=ee*df-ef*de;
+        const d=s>=0&&t>=0&&s+t<=area?dot(p,normal)**2/area:Math.min(segment(p,e,ee),segment(p,f,ff),segment(sub(p,e),bc,gg));
+        const id=z*stride+y*nx+x;
+        if(sparse){if(d<band*band&&d<(field.get(id)??Infinity))field.set(id,d);}
+        else if(d<field[id])field[id]=d;
+      }
+      if(sparse&&field.size>1800000)throw Error('Fusion needs too many boundary samples. Increase cell size, thicken small features, or shorten the paths.');
+    }
+    return field;
+  }
+  function finish(field,g){
+    const {vertices,faces}=SurfaceContour.extract(field,g.dims,g.origin,[g.step,g.step,g.step],false,900000);
+    if(!faces.length)throw Error('Fusion found no material. Use a smaller cell size or thicker walls.');
+    if(faces.length>900000)throw Error('The fused mesh exceeds 900,000 triangles. Increase cell size or simplify the model.');
+    const parent=Int32Array.from({length:vertices.length},(_,i)=>i),root=i=>{while(parent[i]!==i){parent[i]=parent[parent[i]];i=parent[i];}return i;};
+    for(const [a,b,c] of faces){parent[root(b)]=root(a);parent[root(c)]=root(a);}
+    const components=new Set(faces.map(f=>root(f[0]))).size;
+    const floor=vertices.reduce((v,p)=>Math.min(v,p[2]),Infinity);for(const p of vertices)p[2]-=floor;
+    return {vertices,faces,fusion:{cellSize:g.step,components,cells:g.total,sparse:g.sparse}};
+  }
+  function shell(mesh,points,thickness,step){
+    if(step>thickness/2)throw Error('Use a fusion cell size no larger than half the wall thickness.');
+    const radius=thickness/2,g=grid(points,step,radius),field=distances({vertices:points,faces:mesh.faces},g,radius+1.75*step);
+    const signed=d=>{const v=Math.sqrt(d)-radius;return Math.abs(v)<step*.001?step*.001:v;};
+    if(g.sparse){for(const [i,d] of field)field.set(i,signed(d));}
+    else for(let i=0;i<field.length;i++)field[i]=signed(field[i]);
+    return finish(field,g);
+  }
+  function union(mesh,step){
+    const g=grid(mesh.vertices,step),{origin,dims:[nx,ny,nz]}=g,stride=nx*ny;
+    const field=distances(mesh,g,1.75*step),rays=new Map();
+    const edge=(a,b,x,y)=>(b[0]-a[0])*(y-a[1])-(b[1]-a[1])*(x-a[0]);
+    const inclusive=(a,b)=>b[1]>a[1]||b[1]===a[1]&&b[0]<a[0];
+    for(const face of mesh.faces){
+      let [a,b,c]=face.map(i=>mesh.vertices[i]);
+      const nzFace=edge(a,b,c[0],c[1]);if(Math.abs(nzFace)<1e-18)continue;
+      const sign=nzFace<0?1:-1;if(nzFace<0)[b,c]=[c,b];
+      const area=Math.abs(nzFace),lo=[0,1].map(k=>Math.max(0,Math.ceil((Math.min(a[k],b[k],c[k])-origin[k])/step)));
+      const hi=[0,1].map(k=>Math.min(g.dims[k]-1,Math.floor((Math.max(a[k],b[k],c[k])-origin[k])/step)));
+      for(let y=lo[1];y<=hi[1];y++)for(let x=lo[0];x<=hi[0];x++){
+        const px=origin[0]+x*step,py=origin[1]+y*step;
+        const edges=[edge(a,b,px,py),edge(b,c,px,py),edge(c,a,px,py)];
+        if(edges.some((v,k)=>v<0||v===0&&!inclusive([a,b,c][k],[b,c,a][k])))continue;
+        const z=(edges[1]*a[2]+edges[2]*b[2]+edges[0]*c[2])/area,id=y*nx+x;
+        if(!rays.has(id))rays.set(id,[]);rays.get(id).push([z,sign]);
+      }
+    }
+    for(const events of rays.values()){
+      events.sort((a,b)=>a[0]-b[0]);
+      if(events.reduce((s,e)=>s+e[1],0)!==0)throw Error('Fusion needs a closed, consistently oriented source mesh. Adjust its resolution or construction.');
+      let winding=0;for(const event of events){winding+=event[1];event[2]=winding;}
+    }
+    if(g.sparse){
+      for(const [id,d] of field){
+        const events=rays.get(id%stride)??[],height=origin[2]+Math.floor(id/stride)*step;
+        let lo=0,hi=events.length;
+        while(lo<hi){const mid=(lo+hi)>>1;if(events[mid][0]<=height)lo=mid+1;else hi=mid;}
+        field.set(id,(lo&&events[lo-1][2]>0?-1:1)*Math.max(step*.001,Math.sqrt(d)));
+      }
+    }else for(let ray=0;ray<stride;ray++){
+      const events=rays.get(ray)??[];let winding=0,event=0;
+      for(let z=0;z<nz;z++){
+        while(event<events.length&&events[event][0]<=origin[2]+z*step)winding+=events[event++][1];
+        const id=z*stride+ray;field[id]=(winding>0?-1:1)*Math.max(step*.001,Math.sqrt(field[id]));
+      }
+    }
+    return finish(field,g);
+  }
+  return {union,shell};
+})();
 </script><script>// Curvature-sensitive simplification using accumulated, unweighted plane quadrics.
 // See Garland & Heckbert: https://www.cs.cmu.edu/~garland/quadrics/quadrics.html
 // Only existing mesh edges collapse. Link tests preserve topology; sharp edges,
@@ -1038,14 +1226,20 @@ const SurfaceAdaptive=(()=>{
     validateGrid(n,nv);
     const vertices=[], faces=[], quads=[];
     const min=[Infinity,Infinity,Infinity],max=[-Infinity,-Infinity,-Infinity];
-    const fn = shape ? compileParametric(formula) : compile(formula);
+    const heightGraph=!shape||shape==='complex',phases=[];
+    const fn = shape==='complex'?SurfaceComplex.compile(formula):shape ? compileParametric(formula) : compile(formula);
     if (!domain || domain.length!==4 || !domain.every(Number.isFinite) || domain[0]>=domain[1] || domain[2]>=domain[3])
       throw Error('Each domain maximum must be greater than its minimum.');
     for(let j=0;j<=nv;j++) for(let i=0;i<=n;i++) {
       const x=domain[0]+(domain[1]-domain[0])*i/n;
       const y=domain[2]+(domain[3]-domain[2])*j/nv;
-      const p=shape?fn(x,y):[x,y,fn(x,y)];
-      if (!p.every(Number.isFinite)) throw Error('Undefined surface at '+(shape?'u':'x')+' = '+x.toFixed(3)+', '+(shape?'v':'y')+' = '+y.toFixed(3)+'. Adjust the equation or domain.');
+      let p;
+      if(shape==='complex'){
+        const v=fn(x,y);
+        if(!v.every(Number.isFinite))throw Error('Undefined complex value at z = '+x.toFixed(3)+' + '+y.toFixed(3)+'i. Move the domain away from poles or logarithmic singularities.');
+        p=[x,y,SurfaceComplex.height(v,spec.component)];phases.push(SurfaceComplex.arg(v));
+      }else p=shape?fn(x,y):[x,y,fn(x,y)];
+      if (!p.every(Number.isFinite)) throw Error('Undefined surface at '+(heightGraph?'x':'u')+' = '+x.toFixed(3)+', '+(heightGraph?'y':'v')+' = '+y.toFixed(3)+'. Adjust the equation or domain.');
       vertices.push(p);
       for(let k=0;k<3;k++){min[k]=Math.min(min[k],p[k]); max[k]=Math.max(max[k],p[k]);}
     }
@@ -1054,9 +1248,9 @@ const SurfaceAdaptive=(()=>{
     const coincides=(a,b)=>vertices[a].every((v,k)=>Math.abs(v-vertices[b][k])<=tolerance);
     const alongU=Array.from({length:stride},(_,i)=>i);
     const alongV=Array.from({length:nv+1},(_,j)=>j);
-    const sameU=Boolean(shape)&&alongV.every(j=>coincides(j*stride,j*stride+n));
-    const periodicV=Boolean(shape)&&alongU.every(i=>coincides(i,nv*stride+i));
-    const collapsedBoundary=Boolean(shape)&&(
+    const sameU=!heightGraph&&alongV.every(j=>coincides(j*stride,j*stride+n));
+    const periodicV=!heightGraph&&alongU.every(i=>coincides(i,nv*stride+i));
+    const collapsedBoundary=!heightGraph&&(
       (!periodicV&&[0,nv*stride].some(start=>alongU.every(i=>coincides(start,start+i))))||
       (!sameU&&[0,n].some(start=>alongV.every(j=>coincides(start,start+j*stride))))
     );
@@ -1084,7 +1278,7 @@ const SurfaceAdaptive=(()=>{
     }
     // An edited equation may open or close a seam independently of its starting preset.
     const radialWall=shape==='catenoid' && formula===SurfaceMath.presets.find(p=>p.id==='catenoid').formula;
-    return {vertices,faces,quads,min,max,n,nv,at,columns,rows,shape,periodicU,periodicV,twisted:twist>=0,collapsedBoundary,radialWall};
+    return {vertices,faces,quads,min,max,n,nv,at,columns,rows,shape,heightGraph,phases:shape==='complex'?phases:null,phaseColor:spec.phaseColor!==false,component:spec.component??'magnitude',periodicU,periodicV,twisted:twist>=0,collapsedBoundary,radialWall};
   }
   function bounds(vertices){
     const min=[Infinity,Infinity,Infinity],max=[-Infinity,-Infinity,-Infinity];
@@ -1220,7 +1414,7 @@ const SurfaceAdaptive=(()=>{
     const {n,nv,at,shape}=mesh;
     if(mesh.twisted||mesh.collapsedBoundary) return SurfaceWall.fused(mesh,vertices,width,relief,thickness);
     function bridge(a,b,c,d){faces.push([a,b,c],[a,c,d]);}
-    if(!shape) {
+    if(!shape||mesh.heightGraph) {
       const ring=[];
       for(let i=0;i<n;i++)ring.push(at(i,0));
       for(let j=0;j<nv;j++)ring.push(at(n,j));
@@ -1265,14 +1459,32 @@ const SurfaceAdaptive=(()=>{
     }
     return {vertices,faces};
   }
-  const adaptiveCache=new WeakMap();
+  const adaptiveCache=new WeakMap(),fusionCache=new WeakMap();
+  function printSolid(mesh,width,relief,thickness,construction,settings){
+    if(!settings.fuse)return constructSolid(mesh,width,relief,thickness,construction,settings);
+    const cell=settings.fusionCell??.5,radius=settings.tubeRadius??mesh.tubeRadius??2.5;
+    const key=[width,relief,thickness,construction,radius,cell].join(',');
+    const cached=fusionCache.get(mesh);if(cached?.key===key)return cached.solid;
+    if(![width,relief,thickness].every(v=>Number.isFinite(v)&&v>0))throw Error('Print dimensions must be positive.');
+    const tube=mesh.shape==='curve'||mesh.tubular;
+    const sheet=!tube&&(construction==='shell'||mesh.twisted||mesh.collapsedBoundary||mesh.radialWall||
+      mesh.shape&&!mesh.heightGraph&&!['implicit','spherical','revolution','cylindrical'].includes(mesh.shape)&&(!mesh.periodicU||!mesh.periodicV));
+    let result;
+    if(sheet)result=SurfaceFusion.shell(mesh,mesh.vertices.map(transform(mesh,width,relief)),thickness,cell);
+    else{
+      const feature=tube?(construction==='shell'?Math.min(thickness,radius-thickness):radius):mesh.heightGraph||!mesh.shape?thickness:Infinity;
+      if(cell>feature/2)throw Error('Fusion cell size must be at most '+Number((feature/2).toPrecision(3))+' mm to resolve these tubes, bores or base. Increase their thickness or reduce the cell size.');
+      result=SurfaceFusion.union(constructSolid(mesh,width,relief,thickness,construction,settings),cell);
+    }
+    fusionCache.set(mesh,{key,solid:result});return result;
+  }
   function solid(mesh,width,relief,thickness,construction='base',settings={}){
-    if(settings.meshing!=='adaptive')return constructSolid(mesh,width,relief,thickness,construction,settings);
+    if(settings.meshing!=='adaptive')return printSolid(mesh,width,relief,thickness,construction,settings);
     const requested=settings.tolerance??.1;
     if(!Number.isFinite(requested)||requested<=0||requested>5)
       throw Error('Use an adaptive detail tolerance greater than 0 and at most 5 mm.');
     const radius=settings.tubeRadius??mesh.tubeRadius??2.5;
-    const key=[width,relief,thickness,construction,radius,requested].join(',');
+    const key=[width,relief,thickness,construction,radius,requested,Boolean(settings.fuse),settings.fusionCell??.5].join(',');
     const cached=adaptiveCache.get(mesh);if(cached?.key===key)return cached.solid;
     // Tighten the error budget for thin walls and small tubes. Simplification
     // operates on the finished solid, so inner and outer walls stay separate.
@@ -1280,8 +1492,9 @@ const SurfaceAdaptive=(()=>{
       !mesh.tubular&&!['curve','spherical','revolution','cylindrical','implicit'].includes(mesh.shape)&&(!mesh.periodicU||!mesh.periodicV);
     let tolerance=hasWall?Math.min(requested,thickness/10):requested;
     if(mesh.shape==='curve'||mesh.tubular)tolerance=Math.min(tolerance,radius/10);
-    const base=constructSolid(mesh,width,relief,thickness,construction,settings);
+    const base=printSolid(mesh,width,relief,thickness,construction,settings);
     const result=SurfaceAdaptive.reduce(base,tolerance);
+    if(base.fusion)result.fusion=base.fusion;
     result.adaptive.requestedTolerance=requested;
     adaptiveCache.set(mesh,{key,solid:result});return result;
   }
@@ -1372,6 +1585,11 @@ const SurfaceAdaptive=(()=>{
 })();
 </script><script>const SurfaceRender = (() => {
   const rgb=h=>[1,3,5].map(k=>parseInt(h.slice(k,k+2),16));
+  const phaseRGB=angle=>{
+    const h=((angle/(2*Math.PI)+1)%1)*6,c=.72,x=c*(1-Math.abs(h%2-1)),m=.18;
+    const v=h<1?[c,x,0]:h<2?[x,c,0]:h<3?[0,c,x]:h<4?[0,x,c]:h<5?[x,0,c]:[c,0,x];
+    return v.map(a=>255*(a+m));
+  };
   function draw(canvas,mesh,options={}) {
     const rect=canvas.getBoundingClientRect(), w=rect.width,h=rect.height;
     if(w<1 || h<1) return;
@@ -1420,8 +1638,8 @@ const SurfaceAdaptive=(()=>{
         const p=screen(raw(...a)),q=screen(raw(...b));line(p,q,color,.85);
         ctx.fillStyle=color;ctx.fillText(name,q[0]+5,q[1]-5);
       };
-      axis([-.72,0,floor],[.85,0,floor],'X','#bb8180');
-      axis([0,-.72,floor],[0,.85,floor],'Y','#8caa88');
+      axis([-.72,0,floor],[.85,0,floor],mesh.shape==='complex'?'Re(z)':'X','#bb8180');
+      axis([0,-.72,floor],[0,.85,floor],mesh.shape==='complex'?'Im(z)':'Y','#8caa88');
       axis([0,0,floor],[0,0,Math.max(.52,relief/width*.6)],'Z','#9c99c4');
     }
     const color=rgb(options.color||'#ac85ff'), light=[-.47,-.38,.79];
@@ -1435,7 +1653,9 @@ const SurfaceAdaptive=(()=>{
       const incidence=normal.reduce((s,v,k)=>s+v*light[k],0)/len;
       const elev=relief?Math.max(0,Math.min(1,a[2]*width/relief+.5)):.5;
       const diffuse=(.30+.46*Math.abs(incidence)+.24*elev);
-      const face=color.map((v,k)=>Math.min(255,Math.round(v*diffuse*(k===0?.72+elev*.30:k===1?.64+elev*.39:1.04)+Math.max(0,incidence)*11)));
+      const phase=!printable&&mesh.phases&&mesh.phaseColor?Math.atan2(ids.reduce((s,i)=>s+Math.sin(mesh.phases[i]),0),ids.reduce((s,i)=>s+Math.cos(mesh.phases[i]),0)):null;
+      const faceColor=phase===null?color:phaseRGB(phase);
+      const face=faceColor.map((v,k)=>Math.min(255,Math.round(v*diffuse*(phase!==null?1:k===0?.72+elev*.30:k===1?.64+elev*.39:1.04)+Math.max(0,incidence)*11)));
       ctx.beginPath();ctx.moveTo(...pts[i].slice(0,2));
       for(let n=1;n<ids.length;n++) ctx.lineTo(pts[ids[n]][0],pts[ids[n]][1]);ctx.closePath();
       if(options.mode==='wire'){
@@ -1490,17 +1710,17 @@ const SurfaceAdaptive=(()=>{
   const number=v=>new Intl.NumberFormat('en-US',{maximumFractionDigits:3}).format(v);
   const integer=v=>new Intl.NumberFormat('en-US').format(v);
   const value=id=>$(id).valueAsNumber;
-  const config=()=>({width:value('width'),relief:value('relief'),base:value('base'),tubeRadius:value('tubeRadius'),construction:$('construction').value,meshing:$('meshing').value,tolerance:value('tolerance')});
+  const config=()=>({width:value('width'),relief:value('relief'),base:value('base'),tubeRadius:value('tubeRadius'),construction:$('construction').value,meshing:$('meshing').value,tolerance:value('tolerance'),fuse:$('fuse').checked,fusionCell:value('fusionCell')});
   let originalPreset,importVersion=0;
   const pathForm=p=>['curve','ode','streamline'].includes(p.shape);
   const flowForm=p=>['ode','streamline'].includes(p.shape);
   const newForm=p=>pathForm(p)||['spherical','revolution','cylindrical'].includes(p.shape);
-  const equationMode=p=>p.shape==='implicit'||newForm(p)?p.shape:p.shape?'parametric':'height';
+  const equationMode=p=>['implicit','complex'].includes(p.shape)||newForm(p)?p.shape:p.shape?'parametric':'height';
   function name(){return presetId?originalPreset.name:'Custom surface';}
   function toast(message){$('toast').textContent=message;$('toast').classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').classList.remove('show'),2600);}
   function fieldError(id,message){$(id).textContent=message||'';$(id).hidden=!message;}
   function meshSolid(){const c=config();return solid(mesh,c.width,c.relief,c.base,c.construction,c);}
-  const usesPrintMesh=()=>mode==='print'||pathForm(spec)||mode==='wire'&&$('meshing').value==='adaptive';
+  const usesPrintMesh=()=>mode==='print'||pathForm(spec)||mode==='wire'&&($('meshing').value==='adaptive'||$('fuse').checked);
   function adaptiveSummary(m){
     if(!m?.adaptive)return 'Adjust print settings to generate the adaptive mesh.';
     const a=m.adaptive,reduction=100*(1-(84+50*a.after)/(84+50*a.before));
@@ -1537,7 +1757,7 @@ const SurfaceAdaptive=(()=>{
   function clearResult(){result=null;$('optResult').textContent='';}
   function updateTitle(){
     $('plotName').textContent=name();
-    const labels={implicit:'IMPLICIT SURFACE',curve:'CURVE & TUBE',spherical:'SPHERICAL SURFACE',revolution:'SURFACE OF REVOLUTION',cylindrical:'CYLINDRICAL SURFACE',ode:'ODE TRAJECTORY',streamline:'VECTOR STREAMLINES'};
+    const labels={implicit:'IMPLICIT SURFACE',curve:'CURVE & TUBE',spherical:'SPHERICAL SURFACE',revolution:'SURFACE OF REVOLUTION',cylindrical:'CYLINDRICAL SURFACE',ode:'ODE TRAJECTORY',streamline:'VECTOR STREAMLINES',complex:'COMPLEX FUNCTION'};
     $('plotType').textContent=labels[spec.shape]??(spec.shape?'PARAMETRIC SURFACE':'EXPLICIT SURFACE');
     document.querySelector('.surface-tag>span').style.background=color;
     for(const card of document.querySelectorAll('.preset-card')){
@@ -1558,7 +1778,7 @@ const SurfaceAdaptive=(()=>{
     $('domainInputs').replaceChildren();
     $('domainTitle').textContent=spec.shape==='ode'?'Time range':spec.shape==='streamline'?'Plot bounds':'Domain';
     $('domainHint').textContent=spec.shape==='ode'?'START / END':'MIN / MAX';
-    const axes={implicit:['x','y','z'],curve:['t'],spherical:['theta','phi'],revolution:['t','theta'],cylindrical:['z','theta'],ode:['t'],streamline:['x','y','z']}[spec.shape]??(spec.shape?['u','v']:['x','y']);
+    const axes={implicit:['x','y','z'],curve:['t'],spherical:['theta','phi'],revolution:['t','theta'],cylindrical:['z','theta'],ode:['t'],streamline:['x','y','z'],complex:['Re(z)','Im(z)']}[spec.shape]??(spec.shape?['u','v']:['x','y']);
     for(const [idx,axis] of axes.entries()){
       const row=document.createElement('div');row.className='number-pair';
       row.innerHTML='<span>'+({theta:'θ',phi:'φ'}[axis]??axis)+'</span><input type="number" step="any" aria-label="'+axis.toUpperCase()+' minimum"><span class="to">→</span><input type="number" step="any" aria-label="'+axis.toUpperCase()+' maximum">';
@@ -1606,22 +1826,25 @@ const SurfaceAdaptive=(()=>{
     $('expression').rows=tuple?Math.min(8,Math.max(3,p.formula.split('\n').length+1)):p.formula.length>40?2:1;
     $('expression').classList.toggle('parametric-expression',tuple);
     $('parametricHelp').hidden=!parametric;$('implicitHelp').hidden=!implicit;
-    $('formHelp').hidden=!form;
+    $('formHelp').hidden=!form&&type!=='complex';
     $('formHelp').textContent={
       curve:'Enter (x, y, z) using t. Matching endpoints join into a loop. Set tube radius and solid or hollow construction in Export STL.',
       spherical:'Enter a positive radius using theta and phi, in radians. Theta runs north to south (0 to pi); phi runs around the equator (0 to 2*pi).',
       revolution:'Enter (radius, height) using t. The profile revolves around Z; theta controls the sweep in radians. Use Export STL to add a wall.',
       cylindrical:'Enter a positive radius using theta and z. Theta is the angle around Z, in radians; z is height. Export as a filled shape or a thickened wall.',
       ode:'Enter (dx/dt, dy/dt, dz/dt) using x, y, z and optional time t. Each initial state applies at the start of the time range. Export the trajectory as a tube.',
-      streamline:'Enter (vx, vy, vz) using x, y and z. Seed points trace the field inside the plotting bounds. Length is measured in graph units along each path.'
+      streamline:'Enter (vx, vy, vz) using x, y and z. Seed points trace the field inside the plotting bounds. Length is measured in graph units along each path.',
+      complex:'Enter f(z) with z = x + iy, for example z^3 - 1 or sin(z). Choose the height below. Roots, powers and logarithms use principal values. Keep poles outside the domain.'
     }[type]??'';
     $('tubeSidesField').hidden=!curve;$('tubeSides').value=p.tubeSides??24;
     $('flowControls').hidden=!flow;$('streamControls').hidden=type!=='streamline';
+    $('complexControls').hidden=type!=='complex';$('component').value=p.component??'magnitude';$('phaseColor').checked=p.phaseColor!==false;
+    $('phaseLegend').hidden=type!=='complex'||!$('phaseColor').checked;
     $('seedLabel').textContent=type==='streamline'?'Seed points (x, y, z)':'Initial states (x, y, z)';
     $('seeds').value=Array.isArray(p.seeds)?p.seeds.map(s=>s.join(', ')).join('\n'):p.seeds??'1, 0, 0';
     $('solverTolerance').value=(p.solverTolerance??.000001).toExponential();$('direction').value=p.direction??'forward';$('traceLength').value=p.traceLength??12;
     $('width').value=100;$('relief').value=p.relief;$('base').value=flow?Math.max(.1,(p.tubeRadius??.6)/3):curve?1:2;$('tubeRadius').value=p.tubeRadius??2.5;
-    $('meshing').value='uniform';$('tolerance').value=.1;adaptiveControls();
+    $('meshing').value='uniform';$('tolerance').value=.1;$('fuse').checked=false;$('fusionCell').value=1;fusionControls();adaptiveControls();
     $('resolution').min=implicit?8:curve?32:p.grid?4:16;$('resolution').max=implicit?48:flow?2048:curve?512:p.grid?Math.max(256,...p.grid):128;$('resolution').step=flow?32:curve?16:p.grid?1:4;
     $('resolution').value=implicit?24:flow?p.resolution??512:curve?192:p.grid?Math.max(...p.grid):64;$('construction').value=form&&!curve?'shell':'base';
     domainControls();colorControls();resetStart();resetCamera();refresh(readyMesh);setOptimizer(optimizing);
@@ -1638,6 +1861,8 @@ const SurfaceAdaptive=(()=>{
   $('solverTolerance').onchange=()=>{spec.solverTolerance=Number($('solverTolerance').value);refresh();};
   $('direction').onchange=()=>{spec.direction=$('direction').value;refresh();};
   $('traceLength').onchange=()=>{spec.traceLength=value('traceLength');refresh();};
+  $('component').onchange=()=>{spec.component=$('component').value;refresh();};
+  $('phaseColor').onchange=()=>{spec.phaseColor=$('phaseColor').checked;if(mesh)mesh.phaseColor=spec.phaseColor;$('phaseLegend').hidden=!spec.phaseColor;redraw();};
   let adaptiveTimer;
   function adaptiveChanged(){
     clearTimeout(adaptiveTimer);adaptiveControls();
@@ -1713,10 +1938,10 @@ const SurfaceAdaptive=(()=>{
   }
   let savedPrintSettings;
   function showConstructionFields(){
-    const implicit=spec.shape==='implicit',form=newForm(spec),curve=pathForm(spec);
-    const shell=(!spec.shape||implicit||form)&&$('construction').value==='shell';
+    const implicit=spec.shape==='implicit',form=newForm(spec),curve=pathForm(spec),height=!spec.shape||spec.shape==='complex';
+    const shell=(height||implicit||form)&&$('construction').value==='shell';
     const closed=mesh.periodicU&&mesh.periodicV;
-    $('constructionLabel').hidden=Boolean(spec.shape)&&!implicit&&!form;
+    $('constructionLabel').hidden=!height&&!implicit&&!form;
     $('construction').options[0].textContent=curve?'Solid tube':form?'Filled solid':implicit?'Filled region':'Flat base';
     $('construction').options[1].textContent=curve?'Hollow tube':'Thickened surface';
     $('implicitPrintHint').hidden=!implicit||shell;
@@ -1725,22 +1950,27 @@ const SurfaceAdaptive=(()=>{
     $('shellHint').hidden=!shell||curve;
     $('formPrintHint').hidden=!form;
     $('formPrintHint').textContent=curve?
-      'Size sets the longest side of all centerlines together. Radius is added in millimeters. Solid tubes have capped ends; hollow tubes leave a bore through each end. Multiple paths remain separate tubes.':
+      'Size sets the longest side of all centerlines together. Radius is added in millimeters. Solid tubes have capped ends; hollow tubes leave a bore through each end. Enable Fuse intersections to join overlapping material.':
       shell?'All axes scale together. The wall follows both sides of the surface and joins at open rims; a closed surface encloses a hollow cavity.':
       'All axes scale together. Full cylindrical and revolution surfaces close their end rims with flat caps. Partial sweeps and spherical patches need Thickened surface.';
     $('twistHint').hidden=!mesh.twisted&&!mesh.collapsedBoundary;
     $('twistHint').textContent=mesh.twisted?'The surface twists through itself. Export creates a wall with an approximate thickness and fuses the crossing.':'A surface edge meets at a point. Export creates a wall of approximate thickness and joins overlapping regions.';
     $('thicknessLabel').hidden=implicit||form?!shell:Boolean(spec.shape)&&closed&&!mesh.twisted&&!mesh.collapsedBoundary;
     $('base').disabled=$('thicknessLabel').hidden;
-    $('thicknessName').textContent=mesh.radialWall?'Radial wall':spec.shape||shell?'Wall thickness':'Base thickness';
+    $('thicknessName').textContent=mesh.radialWall?'Radial wall':!height||shell?'Wall thickness':'Base thickness';
     $('widthName').textContent=curve?'Curve longest side':form?'Surface longest side':shell?'Graph XY span':'Longest XY side';
   }
   let exportTimer;
+  function fusionControls(){
+    const enabled=$('fuse').checked;
+    $('fusionCellLabel').hidden=!enabled;$('fusionCell').disabled=!enabled;
+    $('fusionHint').hidden=!enabled;$('fusionInfo').hidden=!enabled;
+  }
   function queueExport(){
     clearTimeout(exportTimer);
-    if($('meshing').value!=='adaptive'){updateExport();return;}
+    if($('meshing').value!=='adaptive'&&!$('fuse').checked){updateExport();return;}
     $('download').disabled=true;$('dimensions').textContent='Calculating…';$('fileSize').textContent='—';
-    $('exportSavings').textContent='Building adaptive mesh…';fieldError('exportError','');
+    $('exportSavings').textContent='Building print mesh…';$('fusionInfo').textContent='Fusing material…';fieldError('exportError','');
     exportTimer=setTimeout(()=>{if($('exportDialog').open)updateExport();},180);
   }
   function updateExport(){
@@ -1751,11 +1981,13 @@ const SurfaceAdaptive=(()=>{
       $('dimensions').textContent=max.map((v,k)=>number(v-min[k])).join(' × ')+' mm';
       $('fileSize').textContent=integer(m.faces.length)+' faces · '+number((84+50*m.faces.length)/1e6)+' MB';
       $('exportSavings').textContent=adaptiveSummary(m);
+      $('fusionInfo').textContent=m.fusion?'Fused at '+number(m.fusion.cellSize)+' mm · '+integer(m.fusion.components)+' boundary shell'+(m.fusion.components===1?'':'s')+' (including any enclosed cavities).':'';
       draw($('exportCanvas'),mesh,{mini:true,...c,color,solid:m,base:!spec.shape?c.base:0});
       fieldError('exportError','');$('download').disabled=false;return m;
     }catch(err){
       fieldError('exportError',err.message);$('download').disabled=true;$('dimensions').textContent='—';$('fileSize').textContent='—';
       $('exportSavings').textContent='Adjust print settings to generate the adaptive mesh.';
+      $('fusionInfo').textContent='Adjust the fusion settings to build the mesh.';
       const canvas=$('exportCanvas');canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height);
       return null;
     }
@@ -1763,26 +1995,33 @@ const SurfaceAdaptive=(()=>{
   $('exportButton').onclick=()=>{
     if(!valid)return;
     savedPrintSettings=config();$('exportName').textContent=name();
-    showConstructionFields();adaptiveControls();
+    showConstructionFields();fusionControls();adaptiveControls();
     $('exportDialog').showModal();queueExport();
   };
   for(const id of ['width','relief','base','tubeRadius'])$(id).oninput=queueExport;
   $('construction').onchange=()=>{showConstructionFields();queueExport();};
+  $('fuse').onchange=()=>{
+    if($('fuse').checked){
+      const c=config(),feature=pathForm(spec)?c.construction==='shell'?Math.min(c.base,c.tubeRadius-c.base):c.tubeRadius:c.base;
+      if(feature>0)$('fusionCell').value=Math.max(.02,Math.min(c.fusionCell,feature/2));
+    }
+    fusionControls();queueExport();
+  };$('fusionCell').oninput=queueExport;
   $('exportMeshing').onchange=()=>{$('meshing').value=$('exportMeshing').value;adaptiveControls();queueExport();};
   $('exportTolerance').oninput=()=>{$('tolerance').value=$('exportTolerance').value;queueExport();};
   $('exportDialog').addEventListener('close',()=>{
     clearTimeout(exportTimer);
     if(!savedPrintSettings)return;
-    for(const [id,v] of Object.entries(savedPrintSettings))$(id).value=v;
-    $('base').disabled=false;$('relief').disabled=false;adaptiveControls();refreshPrintMesh();redraw();
+    for(const [id,v] of Object.entries(savedPrintSettings))if(id==='fuse')$(id).checked=v;else $(id).value=v;
+    $('base').disabled=false;$('relief').disabled=false;fusionControls();adaptiveControls();refreshPrintMesh();redraw();
   });
   $('exportForm').onsubmit=e=>{
     e.preventDefault();const m=updateExport();if(!m)return;
     try{
       const file=binarySTL(m,name());const url=URL.createObjectURL(new Blob([file],{type:'model/stl'}));
-      const shell=(!spec.shape||spec.shape==='implicit'||newForm(spec))&&$('construction').value==='shell';
+      const shell=(!spec.shape||['implicit','complex'].includes(spec.shape)||newForm(spec))&&$('construction').value==='shell';
       const suffix=(pathForm(spec)?'-radius-'+value('tubeRadius')+'mm':'')+(shell?'-wall-'+value('base')+'mm':'')+
-        ($('meshing').value==='adaptive'?'-adaptive':'');
+        ($('fuse').checked?'-fused':'')+($('meshing').value==='adaptive'?'-adaptive':'');
       const a=document.createElement('a');a.href=url;a.download=(presetId||'custom-surface')+'-'+value('width')+'mm'+suffix+'.stl';
       document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
       savedPrintSettings=config();$('exportDialog').close();toast('STL export ready · '+integer(m.faces.length)+' triangles');
@@ -1838,12 +2077,18 @@ const SurfaceAdaptive=(()=>{
     </section>
     <aside class="panel controls"><div class="panel-heading"><h2 id="controlsTitle"><i data-icon="sliders"></i>Surface controls</h2><button class="icon-btn" id="resetControls" aria-label="Restore preset defaults" title="Restore preset defaults"><i data-icon="reset"></i></button></div>
       <div class="control-content" id="editorPane">
-        <div class="field-title"><label for="expression">Expression</label><select aria-label="Equation type" id="equationMode"><option value="height">Height · z = f(x, y)</option><option value="parametric">Parametric · r(u, v)</option><option value="implicit">Implicit · F(x, y, z) = 0</option><option value="curve">Curve &amp; tube · r(t)</option><option value="spherical">Spherical · r(θ, φ)</option><option value="revolution">Revolution · (r, z)</option><option value="cylindrical">Cylindrical · r(θ, z)</option><option value="ode">ODE trajectory</option><option value="streamline">Vector streamlines</option></select></div>
+        <div class="field-title"><label for="expression">Expression</label><select aria-label="Equation type" id="equationMode"><option value="height">Height · z = f(x, y)</option><option value="parametric">Parametric · r(u, v)</option><option value="implicit">Implicit · F(x, y, z) = 0</option><option value="curve">Curve &amp; tube · r(t)</option><option value="spherical">Spherical · r(θ, φ)</option><option value="revolution">Revolution · (r, z)</option><option value="cylindrical">Cylindrical · r(θ, z)</option><option value="ode">ODE trajectory</option><option value="streamline">Vector streamlines</option><option value="complex">Complex function · f(z)</option></select></div>
         <div class="expr-box"><span class="fx">ƒ</span><textarea id="expression" spellcheck="false" aria-describedby="parametricHelp implicitHelp formHelp error"></textarea></div>
         <p id="parametricHelp" class="param-note" hidden>Edit the (x, y, z) coordinates using u and v. You can define values on lines above the tuple.</p>
         <p id="implicitHelp" class="param-note" hidden>Enter an equation in x, y and z, or an expression equal to zero. Set all three plotting bounds below.</p>
         <p id="formHelp" class="param-note" hidden></p>
         <div class="control-section"><div class="field-title"><span id="domainTitle">Domain</span> <span class="muted mini-label" id="domainHint">MIN / MAX</span></div><div id="domainInputs"></div></div>
+        <div id="complexControls" class="control-section" hidden>
+          <label class="field-title" for="component">Height<select id="component"><option value="magnitude">Magnitude · |f(z)|</option><option value="logmagnitude">Log magnitude · ln(1 + |f(z)|)</option><option value="real">Real part</option><option value="imaginary">Imaginary part</option><option value="phase">Phase · arg(f(z))</option></select></label>
+          <label class="check-field"><input type="checkbox" id="phaseColor" checked> Color surface by phase</label>
+          <div id="phaseLegend" class="phase-legend"><div></div><span>−π</span><span>0</span><span>π</span><p>Phase coloring appears in Surface view. STL contains geometry only.</p></div>
+          <p class="param-note">Branch cuts can create jumps in height; adjacent samples are joined. Narrow the domain to show a continuous branch.</p>
+        </div>
         <div id="flowControls" class="control-section flow-controls" hidden>
           <label class="field-title" id="seedLabel" for="seeds">Initial states (x, y, z)</label>
           <textarea id="seeds" rows="3" spellcheck="false" aria-describedby="seedHelp"></textarea>
@@ -1890,6 +2135,10 @@ const SurfaceAdaptive=(()=>{
     <p id="formPrintHint" class="shell-hint" hidden></p>
     <label><span id="widthName">Longest XY side</span> <span>(mm)</span><input type="number" id="width" min="5" max="1000" step="any" required value="100"></label>
     <label id="reliefLabel">Surface relief <span>(mm)</span><input type="number" id="relief" min="0.1" max="1000" step="any" required value="58"></label>
+    <label class="check-field fuse-field"><input type="checkbox" id="fuse"> Fuse intersections</label>
+    <label id="fusionCellLabel" hidden>Fusion cell size <span>(mm)</span><input id="fusionCell" type="number" min="0.02" max="5" step="any" value="1" required disabled></label>
+    <p id="fusionHint" class="shell-hint" hidden>Merges overlapping material into a sampled boundary. Smaller cells retain finer detail and use more memory. Use cells no larger than half the wall thickness or bore radius. Disconnected parts remain separate. Crossing walls can obstruct hollow bores. Thickened sheets get rounded rims and approximate thickness.</p>
+    <p id="fusionInfo" class="shell-hint" role="status" hidden></p>
     <label>STL meshing<select id="exportMeshing"><option value="uniform">Uniform</option><option value="adaptive">Adaptive</option></select></label>
     <label id="exportToleranceLabel" hidden>Detail tolerance <span>(mm)</span><input id="exportTolerance" type="number" min="0.005" max="5" step="any" required value="0.1" disabled></label>
     <p id="exportSavings" class="shell-hint" hidden></p>
@@ -1909,9 +2158,13 @@ const SurfaceAdaptive=(()=>{
   <h3>Differential equations</h3><p>Choose <b>ODE trajectory</b> and enter <code>(dx/dt, dy/dt, dz/dt)</code> as three expressions in x, y, z and optional time t. For example, <code>(-y, x, 0.18 + 0.08*sin(t))</code> generates a rising helix from the initial state <code>1, 0, 0</code>. The initial states apply at the start of the time range. Named values can be defined above the tuple.</p>
   <p>Solver accuracy controls local numerical error using an adaptive Runge–Kutta method; mesh resolution controls the rendered path segments. They are separate from STL detail tolerance. Use this mode for non-stiff ordinary differential equations. It does not solve partial differential equations. Chaotic trajectories can change substantially over long times when initial states or solver settings change.</p>
   <h3>Vector streamlines</h3><p>Enter a steady field <code>(vx, vy, vz)</code> in x, y and z, such as <code>(-y, x, 0.35)</code>. Add one to eight seed points, one per line. Choose Forward, Backward or Both; the length limit applies separately to each direction. Tracing stops at plot bounds, a near-zero field, a detected closed loop, or the requested length. The status below the controls reports each seed’s stopping reason. Vectors are normalized for tracing, so length measures distance along the field, not elapsed time.</p>
-  <p>ODE paths and streamlines export as solid or hollow tubes with a physical radius. Multiple seeds produce separate tubes at their relative positions. Close approaches or intersections are not automatically fused; shorten the path or reduce tube radius where needed and check the sliced layers. These tubes also support Adaptive STL meshing.</p>
-  <p>These three modes preserve proportions. Tight bends can limit usable tube radius or wall thickness. Crossings between distant parts of a custom curve or shell are not automatically fused; inspect the sliced model before printing.</p>
+  <p>ODE paths and streamlines export as solid or hollow tubes with a physical radius. Multiple seeds produce separate tubes at their relative positions. Enable Fuse intersections in Export STL to join overlapping material, or shorten the path and reduce tube radius to keep parts separate. These tubes also support Adaptive STL meshing.</p>
+  <p>These three modes preserve proportions. Tight bends can limit usable tube radius or wall thickness. Enable Fuse intersections to join overlapping material, and inspect the sliced model before printing.</p>
   <details><summary>Supported functions</summary><p>sin, cos, tan, asin, acos, atan, sinh, cosh, tanh, exp, log (natural), log10, sqrt, abs, floor, ceil and sinc take one argument. min, max, pow, hypot, atan2 and rmod take two. sinc(0) is 1.</p></details>
+  <h3>Complex functions</h3><p>Select <b>Complex function</b> and enter <code>f(z)</code>, where <code>z = x + iy</code>. Use <code>i</code>, <code>pi</code>, <code>e</code>, arithmetic, powers, <code>exp</code>, <code>log</code>, <code>sqrt</code>, trigonometric and hyperbolic functions, <code>conj</code>, <code>re</code>, <code>im</code>, <code>abs</code> and <code>arg</code>. For example, <code>z^3 - 1</code> shows three roots. Select magnitude, log magnitude, real part, imaginary part or phase as height. The horizontal axes are Re(z) and Im(z).</p>
+  <p>Phase coloring shows the argument of f(z) in Surface view; STL saves geometry only. Phase at a zero is shown as zero. Use a single expression in this mode; named assignments and piecewise conditions belong to the other graph modes. Logarithms, square roots and fractional powers use principal values. Poles or undefined sampled values produce an error. Branch-cut jumps are joined by mesh faces, like piecewise graphs; narrow the domain to isolate a continuous branch. Complex graphs support flat bases and thickened surfaces.</p>
+  <h3>Fuse intersections</h3><p>Enable <b>Fuse intersections</b> in Export STL to unite overlapping tube material, filled solids or thickened surfaces. It rebuilds their boundary on a grid measured in millimeters, then optionally applies Adaptive meshing. The export preview shows this final mesh. Smaller Fusion cell size retains more detail and uses more memory. The setting is separate from Adaptive detail tolerance and the equation's sampling resolution.</p>
+  <p>Fusion is approximate: it can round corners, alter dimensions slightly and remove features smaller than a cell. For tubes and walls, the app requires at least two cells across the limiting thickness. Hollow tubes retain their material, so crossing walls can block bores or enclose cavities. Fusion does not connect separated parts. Thickened sheets use distance to the sampled surface and have rounded rims. If the cell budget is exceeded, increase cell size, use thicker walls, or reduce print size. Adaptive meshing accepts at most 500,000 starting triangles, including fused meshes. Check the sliced layers before printing.</p>
   <h3>Piecewise and Origin formulas</h3><p>Use <code>if(x &lt; 0, -x, x)</code> or <code>x &lt; 0 ? -x : x</code> in a height or coordinate expression. Nest conditions for additional branches. Combine comparisons with <code>&amp;&amp;</code>, <code>||</code> and <code>!</code>.</p><p>Choose <b>Import Origin file</b> to load a 3D parametric Settings definition (.ofp or .xml). Surface Lab translates numeric declarations and coordinate helpers with return and if/else branches. Edit the translated tuple or find Klein bottle in the preset library.</p>
   <h3>Explore the mesh</h3><p>Drag to orbit or scroll to zoom. Focus the preview and use arrow keys or + and − for keyboard control. Wireframe shows sampling density. Print mesh shows the solid geometry.</p>
   <h3>Adaptive meshing</h3><p>Choose <b>Adaptive</b> under STL meshing in the studio or export dialog. Start with a detail tolerance of <b>0.1 mm</b>. Flat areas lose more triangles while curved areas retain detail. The triangle count and estimated STL savings update with your settings. Lower tolerance retains more detail; higher tolerance usually creates smaller files.</p>

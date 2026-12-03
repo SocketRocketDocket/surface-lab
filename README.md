@@ -2,7 +2,27 @@
 
 Surface Lab turns mathematical surfaces into STL meshes for 3D printing. Download and extract this repository, then open **[Surface Lab.html](Surface%20Lab.html)** in your browser. The app runs offline.
 
-Choose from 39 presets or use the selector beside **Expression** to enter a height, parametric, implicit, curve, spherical, revolution, cylindrical, ODE, or streamline expression. Adjust the domain and mesh resolution, then drag the preview to orbit. The optimizer can search a height graph for a minimum or maximum using Nelder–Mead, projected gradient descent, or multistage grid search.
+Choose from 45 presets or use the selector beside **Expression** to enter a height, parametric, implicit, curve, spherical, revolution, cylindrical, ODE, streamline, or complex expression. Adjust the domain and mesh resolution, then drag the preview to orbit. The optimizer can search a height graph for a minimum or maximum using Nelder–Mead, projected gradient descent, or multistage grid search.
+
+## Fuse intersecting geometry
+
+Enable **Fuse intersections** in Export STL to merge overlapping tube material, filled solids, or thickened surfaces. The export preview and STL use the fused boundary, without internal intersecting faces. Parts that do not touch remain separate; fusion does not add connecting bridges. It operates on the current graph and its paths, rather than combining separate presets or imported STL files.
+
+**Fusion cell size** is measured in millimeters. It starts at 1 mm and is tightened when fusion is enabled for small tubes or walls. Smaller cells retain more detail and use more memory. This sampling is approximate: it can round corners, slightly change dimensions, or miss sub-cell features. Thickened sheets use distance to the sampled surface, join at crossings, and have rounded rims with approximate thickness. Hollow tubes preserve their material; a crossing wall can obstruct a bore or create an enclosed cavity.
+
+Fusion requires cells no larger than half the limiting wall, tube radius, bore radius, or base thickness. Large sparse models only store samples near their boundaries. Explicit memory, work, and triangle limits report an error rather than silently coarsening the mesh. If a limit is reached, use a larger cell size where thickness permits, thicker tubes/walls, fewer or shorter paths, or a smaller print.
+
+**Adaptive** meshing runs after fusion. Its 500,000 starting-triangle limit still applies; if the fused mesh exceeds it, increase fusion cell size or simplify the graph. Fusion detail, source sampling resolution, and adaptive tolerance are independent. The boundary-shell count includes enclosed cavities, so it is not a count of disconnected physical parts. Inspect the sliced layers before printing.
+
+## Complex function graphs
+
+Choose **Complex function** and enter an expression such as `z^3 - 1` or `f(z) = sin(z)`, where `z = x + iy`. The horizontal axes are **Re(z)** and **Im(z)**. Choose the vertical height from magnitude, real part, imaginary part, phase, or **log magnitude** (`ln(1 + |f(z)|)`). Optional phase coloring appears in Surface view; STL carries geometry only.
+
+Expressions support `i`, `pi`, `e`, `x`, `y`, arithmetic, powers, `pow`, `exp`, `log`/`ln`, `log10`, `sqrt`, `sin`, `cos`, `tan`, `sinh`, `cosh`, `tanh`, `sinc`, `conj`, `re`, `im`, `abs`, and `arg`. Use one expression; named helper assignments and piecewise conditions remain available in the other graph modes, but are not part of the complex parser.
+
+Logarithms and fractional powers use [principal values](https://dlmf.nist.gov/4.2), with phase in (-pi, pi]. Phase at a zero is displayed as zero. This plots a single selected height, not every sheet of a Riemann surface. Undefined sampled values (for example, a pole at `z = 0`) produce an error; move the domain away from them. Branch-cut jumps are connected by mesh faces, like piecewise graphs, so narrow the domain when a continuous branch is needed. Sampling can miss poles or features between grid points.
+
+The six presets are **Complex paraboloid**, **Three complex roots**, **Complex exponential**, **Complex sine**, **Principal square root**, and **Complex logarithm**. Export them with a flat base or thickened wall, with optional fusion and adaptive meshing. Sharp cusps may need a thinner wall or fusion.
 
 ## Cylindrical surfaces and integrated paths
 
@@ -14,7 +34,7 @@ The ODE solver uses the [Dormand–Prince 5(4) method](https://docs.scipy.org/do
 
 **Vector streamlines** accepts a steady vector field `(vx, vy, vz)` in x, y and z, plus one to eight seed points. Choose Forward, Backward, or Both. The length limit applies separately in each direction, in graph units. The field is normalized for integration, as in [streamline tracing](https://vtk.org/doc/nightly/html/classvtkStreamTracer.html), so the length is distance along the path, not time. Paths stop at plot bounds, a field magnitude at or below 1e-10, a near return through the seed with matching direction, or the requested length. The interface reports the stopping reason for each seed. Presets: **Helical vortex**, **Saddle flow**, and **ABC flow**.
 
-Both path modes reuse solid/hollow tube export, uniform scaling, and Adaptive STL meshing. ODE endpoints that coincide within numerical tolerance with matching directions join into a loop. All seeds share one scale and retain their relative positions. Multiple paths remain separate tubes; crossings and close approaches are not automatically fused. Choose a smaller tube radius or shorter integration range where needed and inspect the sliced model. Integration limits guard against divergent coordinates and excessive computation; failures are reported instead of silently exporting incomplete ODE solutions.
+Both path modes reuse solid/hollow tube export, uniform scaling, and Adaptive STL meshing. ODE endpoints that coincide within numerical tolerance with matching directions join into a loop. All seeds share one scale and retain their relative positions. Enable Fuse intersections to join overlapping material, or use a smaller tube radius or shorter integration range to keep paths separate. Inspect the sliced model. Integration limits guard against divergent coordinates and excessive computation; failures are reported instead of silently exporting incomplete ODE solutions.
 
 ## Curves, spherical graphs, and revolutions
 
@@ -30,7 +50,7 @@ In **Export STL**, curves offer **Solid tube** or **Hollow tube**, with an outer
 
 Spherical and revolution surfaces offer **Thickened surface**, with a wall on both sides of the graph. Open rims are joined, without a block behind the surface. Full spherical surfaces can also export as **Filled solid**. For full revolutions, Filled solid closes the circular end rims with flat caps. Partial sweeps and spherical patches require Thickened surface.
 
-All three modes preserve proportions. Surface size sets the original graph's longest side, so thickness adds to its final dimensions. Curve size sets the centerline's longest side, and tube radius is added in physical millimeters. Tight bends may require a smaller radius or wall. Intersections between distant parts of custom tubes or offset shells are not automatically fused; check the sliced layers before printing.
+All three modes preserve proportions. Surface size sets the original graph's longest side, so thickness adds to its final dimensions. Curve size sets the centerline's longest side, and tube radius is added in physical millimeters. Tight bends may require a smaller radius or wall. Enable Fuse intersections to join overlapping material in custom tubes or shells; check the sliced layers before printing.
 
 ## Implicit surfaces
 

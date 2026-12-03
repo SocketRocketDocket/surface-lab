@@ -22,8 +22,8 @@ const SurfaceContour=(()=>{
     }
     return tri;
   });
-  function extract(field,[nx,ny,nz],origin,step,cap=false){
-    const stride=nx*ny,total=field.length;
+  function extract(field,[nx,ny,nz],origin,step,cap=false,maxFaces=Infinity){
+    const stride=nx*ny,total=nx*ny*nz,sparse=field instanceof Map,value=i=>sparse?field.get(i):field[i];
     const point=i=>[i%nx,Math.floor(i/nx)%ny,Math.floor(i/stride)].map((v,k)=>origin[k]+v*step[k]);
     const vertices=[],faces=[],caps=[],edges=new Map(),nodes=new Map();
     function node(i){
@@ -32,9 +32,9 @@ const SurfaceContour=(()=>{
     }
     function crossing(i,j){
       if(i>j){const swap=i;i=j;j=swap;}
-      const key=i*total+j;
+      const key=total>90000000?i+','+j:i*total+j;
       if(edges.has(key))return edges.get(key);
-      const a=Math.abs(field[i]),b=Math.abs(field[j]);
+      const a=Math.abs(value(i)),b=Math.abs(value(j));
       // The ratio stays finite even when the sum of two finite values would overflow.
       const ratio=a<b?a/b:b/a,t=a<b?ratio/(1+ratio):1/(1+ratio);
       // Near-node crossings would otherwise collapse when STL rounds to float32.
@@ -52,18 +52,25 @@ const SurfaceContour=(()=>{
     }
     const offsets=[0,1,nx,nx+1,stride,stride+1,stride+nx,stride+nx+1];
     const tets=tetrahedra.map(t=>t.map(k=>offsets[k]));
-    for(let z=0;z<nz-1;z++)for(let y=0;y<ny-1;y++)for(let x=0;x<nx-1;x++){
-      const base=z*stride+y*nx+x,negative=field[base]<0;
-      if(offsets.every(d=>(field[base+d]<0)===negative))continue;
+    function cell(base){
+      const negative=value(base)<0;
+      if(offsets.every(d=>(value(base+d)<0)===negative))return;
       for(const tet of tets){
-        let mask=0;for(let k=0;k<4;k++)if(field[base+tet[k]]<0)mask|=1<<k;
+        let mask=0;for(let k=0;k<4;k++)if(value(base+tet[k])<0)mask|=1<<k;
         for(const tri of cases[mask]){
           const ids=tri.map(([i,j])=>crossing(base+tet[i],base+tet[j]));
           face(faces,...ids);
         }
       }
       if(cap&&faces.length>200000)throw Error('Too many crossings for this mesh. Reduce the resolution or narrow the domain.');
+      if(faces.length>maxFaces)throw Error('The fused mesh is too large. Increase fusion cell size or simplify the model.');
     }
+    if(sparse){
+      if(cap)throw Error('Sparse contour fields must enclose their entire boundary.');
+      // Fusion stores a band wider than a cell diagonal. Every cell crossing
+      // the true boundary has all eight corners present; do not cap the band.
+      for(const base of field.keys())if(base%nx<nx-1&&Math.floor(base/nx)%ny<ny-1&&Math.floor(base/stride)<nz-1&&offsets.every(d=>field.has(base+d)))cell(base);
+    }else for(let z=0;z<nz-1;z++)for(let y=0;y<ny-1;y++)for(let x=0;x<nx-1;x++)cell(z*stride+y*nx+x);
     const surfaceCount=vertices.length;
     if(cap&&faces.length){
       // Clip each outward-facing box triangle to the negative side. Use exactly

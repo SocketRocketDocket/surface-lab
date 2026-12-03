@@ -1,5 +1,10 @@
 const SurfaceRender = (() => {
   const rgb=h=>[1,3,5].map(k=>parseInt(h.slice(k,k+2),16));
+  const phaseRGB=angle=>{
+    const h=((angle/(2*Math.PI)+1)%1)*6,c=.72,x=c*(1-Math.abs(h%2-1)),m=.18;
+    const v=h<1?[c,x,0]:h<2?[x,c,0]:h<3?[0,c,x]:h<4?[0,x,c]:h<5?[x,0,c]:[c,0,x];
+    return v.map(a=>255*(a+m));
+  };
   function draw(canvas,mesh,options={}) {
     const rect=canvas.getBoundingClientRect(), w=rect.width,h=rect.height;
     if(w<1 || h<1) return;
@@ -48,8 +53,8 @@ const SurfaceRender = (() => {
         const p=screen(raw(...a)),q=screen(raw(...b));line(p,q,color,.85);
         ctx.fillStyle=color;ctx.fillText(name,q[0]+5,q[1]-5);
       };
-      axis([-.72,0,floor],[.85,0,floor],'X','#bb8180');
-      axis([0,-.72,floor],[0,.85,floor],'Y','#8caa88');
+      axis([-.72,0,floor],[.85,0,floor],mesh.shape==='complex'?'Re(z)':'X','#bb8180');
+      axis([0,-.72,floor],[0,.85,floor],mesh.shape==='complex'?'Im(z)':'Y','#8caa88');
       axis([0,0,floor],[0,0,Math.max(.52,relief/width*.6)],'Z','#9c99c4');
     }
     const color=rgb(options.color||'#ac85ff'), light=[-.47,-.38,.79];
@@ -63,7 +68,9 @@ const SurfaceRender = (() => {
       const incidence=normal.reduce((s,v,k)=>s+v*light[k],0)/len;
       const elev=relief?Math.max(0,Math.min(1,a[2]*width/relief+.5)):.5;
       const diffuse=(.30+.46*Math.abs(incidence)+.24*elev);
-      const face=color.map((v,k)=>Math.min(255,Math.round(v*diffuse*(k===0?.72+elev*.30:k===1?.64+elev*.39:1.04)+Math.max(0,incidence)*11)));
+      const phase=!printable&&mesh.phases&&mesh.phaseColor?Math.atan2(ids.reduce((s,i)=>s+Math.sin(mesh.phases[i]),0),ids.reduce((s,i)=>s+Math.cos(mesh.phases[i]),0)):null;
+      const faceColor=phase===null?color:phaseRGB(phase);
+      const face=faceColor.map((v,k)=>Math.min(255,Math.round(v*diffuse*(phase!==null?1:k===0?.72+elev*.30:k===1?.64+elev*.39:1.04)+Math.max(0,incidence)*11)));
       ctx.beginPath();ctx.moveTo(...pts[i].slice(0,2));
       for(let n=1;n<ids.length;n++) ctx.lineTo(pts[ids[n]][0],pts[ids[n]][1]);ctx.closePath();
       if(options.mode==='wire'){

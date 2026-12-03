@@ -23,17 +23,17 @@
   const number=v=>new Intl.NumberFormat('en-US',{maximumFractionDigits:3}).format(v);
   const integer=v=>new Intl.NumberFormat('en-US').format(v);
   const value=id=>$(id).valueAsNumber;
-  const config=()=>({width:value('width'),relief:value('relief'),base:value('base'),tubeRadius:value('tubeRadius'),construction:$('construction').value,meshing:$('meshing').value,tolerance:value('tolerance')});
+  const config=()=>({width:value('width'),relief:value('relief'),base:value('base'),tubeRadius:value('tubeRadius'),construction:$('construction').value,meshing:$('meshing').value,tolerance:value('tolerance'),fuse:$('fuse').checked,fusionCell:value('fusionCell')});
   let originalPreset,importVersion=0;
   const pathForm=p=>['curve','ode','streamline'].includes(p.shape);
   const flowForm=p=>['ode','streamline'].includes(p.shape);
   const newForm=p=>pathForm(p)||['spherical','revolution','cylindrical'].includes(p.shape);
-  const equationMode=p=>p.shape==='implicit'||newForm(p)?p.shape:p.shape?'parametric':'height';
+  const equationMode=p=>['implicit','complex'].includes(p.shape)||newForm(p)?p.shape:p.shape?'parametric':'height';
   function name(){return presetId?originalPreset.name:'Custom surface';}
   function toast(message){$('toast').textContent=message;$('toast').classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').classList.remove('show'),2600);}
   function fieldError(id,message){$(id).textContent=message||'';$(id).hidden=!message;}
   function meshSolid(){const c=config();return solid(mesh,c.width,c.relief,c.base,c.construction,c);}
-  const usesPrintMesh=()=>mode==='print'||pathForm(spec)||mode==='wire'&&$('meshing').value==='adaptive';
+  const usesPrintMesh=()=>mode==='print'||pathForm(spec)||mode==='wire'&&($('meshing').value==='adaptive'||$('fuse').checked);
   function adaptiveSummary(m){
     if(!m?.adaptive)return 'Adjust print settings to generate the adaptive mesh.';
     const a=m.adaptive,reduction=100*(1-(84+50*a.after)/(84+50*a.before));
@@ -70,7 +70,7 @@
   function clearResult(){result=null;$('optResult').textContent='';}
   function updateTitle(){
     $('plotName').textContent=name();
-    const labels={implicit:'IMPLICIT SURFACE',curve:'CURVE & TUBE',spherical:'SPHERICAL SURFACE',revolution:'SURFACE OF REVOLUTION',cylindrical:'CYLINDRICAL SURFACE',ode:'ODE TRAJECTORY',streamline:'VECTOR STREAMLINES'};
+    const labels={implicit:'IMPLICIT SURFACE',curve:'CURVE & TUBE',spherical:'SPHERICAL SURFACE',revolution:'SURFACE OF REVOLUTION',cylindrical:'CYLINDRICAL SURFACE',ode:'ODE TRAJECTORY',streamline:'VECTOR STREAMLINES',complex:'COMPLEX FUNCTION'};
     $('plotType').textContent=labels[spec.shape]??(spec.shape?'PARAMETRIC SURFACE':'EXPLICIT SURFACE');
     document.querySelector('.surface-tag>span').style.background=color;
     for(const card of document.querySelectorAll('.preset-card')){
@@ -91,7 +91,7 @@
     $('domainInputs').replaceChildren();
     $('domainTitle').textContent=spec.shape==='ode'?'Time range':spec.shape==='streamline'?'Plot bounds':'Domain';
     $('domainHint').textContent=spec.shape==='ode'?'START / END':'MIN / MAX';
-    const axes={implicit:['x','y','z'],curve:['t'],spherical:['theta','phi'],revolution:['t','theta'],cylindrical:['z','theta'],ode:['t'],streamline:['x','y','z']}[spec.shape]??(spec.shape?['u','v']:['x','y']);
+    const axes={implicit:['x','y','z'],curve:['t'],spherical:['theta','phi'],revolution:['t','theta'],cylindrical:['z','theta'],ode:['t'],streamline:['x','y','z'],complex:['Re(z)','Im(z)']}[spec.shape]??(spec.shape?['u','v']:['x','y']);
     for(const [idx,axis] of axes.entries()){
       const row=document.createElement('div');row.className='number-pair';
       row.innerHTML='<span>'+({theta:'θ',phi:'φ'}[axis]??axis)+'</span><input type="number" step="any" aria-label="'+axis.toUpperCase()+' minimum"><span class="to">→</span><input type="number" step="any" aria-label="'+axis.toUpperCase()+' maximum">';
@@ -139,22 +139,25 @@
     $('expression').rows=tuple?Math.min(8,Math.max(3,p.formula.split('\n').length+1)):p.formula.length>40?2:1;
     $('expression').classList.toggle('parametric-expression',tuple);
     $('parametricHelp').hidden=!parametric;$('implicitHelp').hidden=!implicit;
-    $('formHelp').hidden=!form;
+    $('formHelp').hidden=!form&&type!=='complex';
     $('formHelp').textContent={
       curve:'Enter (x, y, z) using t. Matching endpoints join into a loop. Set tube radius and solid or hollow construction in Export STL.',
       spherical:'Enter a positive radius using theta and phi, in radians. Theta runs north to south (0 to pi); phi runs around the equator (0 to 2*pi).',
       revolution:'Enter (radius, height) using t. The profile revolves around Z; theta controls the sweep in radians. Use Export STL to add a wall.',
       cylindrical:'Enter a positive radius using theta and z. Theta is the angle around Z, in radians; z is height. Export as a filled shape or a thickened wall.',
       ode:'Enter (dx/dt, dy/dt, dz/dt) using x, y, z and optional time t. Each initial state applies at the start of the time range. Export the trajectory as a tube.',
-      streamline:'Enter (vx, vy, vz) using x, y and z. Seed points trace the field inside the plotting bounds. Length is measured in graph units along each path.'
+      streamline:'Enter (vx, vy, vz) using x, y and z. Seed points trace the field inside the plotting bounds. Length is measured in graph units along each path.',
+      complex:'Enter f(z) with z = x + iy, for example z^3 - 1 or sin(z). Choose the height below. Roots, powers and logarithms use principal values. Keep poles outside the domain.'
     }[type]??'';
     $('tubeSidesField').hidden=!curve;$('tubeSides').value=p.tubeSides??24;
     $('flowControls').hidden=!flow;$('streamControls').hidden=type!=='streamline';
+    $('complexControls').hidden=type!=='complex';$('component').value=p.component??'magnitude';$('phaseColor').checked=p.phaseColor!==false;
+    $('phaseLegend').hidden=type!=='complex'||!$('phaseColor').checked;
     $('seedLabel').textContent=type==='streamline'?'Seed points (x, y, z)':'Initial states (x, y, z)';
     $('seeds').value=Array.isArray(p.seeds)?p.seeds.map(s=>s.join(', ')).join('\n'):p.seeds??'1, 0, 0';
     $('solverTolerance').value=(p.solverTolerance??.000001).toExponential();$('direction').value=p.direction??'forward';$('traceLength').value=p.traceLength??12;
     $('width').value=100;$('relief').value=p.relief;$('base').value=flow?Math.max(.1,(p.tubeRadius??.6)/3):curve?1:2;$('tubeRadius').value=p.tubeRadius??2.5;
-    $('meshing').value='uniform';$('tolerance').value=.1;adaptiveControls();
+    $('meshing').value='uniform';$('tolerance').value=.1;$('fuse').checked=false;$('fusionCell').value=1;fusionControls();adaptiveControls();
     $('resolution').min=implicit?8:curve?32:p.grid?4:16;$('resolution').max=implicit?48:flow?2048:curve?512:p.grid?Math.max(256,...p.grid):128;$('resolution').step=flow?32:curve?16:p.grid?1:4;
     $('resolution').value=implicit?24:flow?p.resolution??512:curve?192:p.grid?Math.max(...p.grid):64;$('construction').value=form&&!curve?'shell':'base';
     domainControls();colorControls();resetStart();resetCamera();refresh(readyMesh);setOptimizer(optimizing);
@@ -171,6 +174,8 @@
   $('solverTolerance').onchange=()=>{spec.solverTolerance=Number($('solverTolerance').value);refresh();};
   $('direction').onchange=()=>{spec.direction=$('direction').value;refresh();};
   $('traceLength').onchange=()=>{spec.traceLength=value('traceLength');refresh();};
+  $('component').onchange=()=>{spec.component=$('component').value;refresh();};
+  $('phaseColor').onchange=()=>{spec.phaseColor=$('phaseColor').checked;if(mesh)mesh.phaseColor=spec.phaseColor;$('phaseLegend').hidden=!spec.phaseColor;redraw();};
   let adaptiveTimer;
   function adaptiveChanged(){
     clearTimeout(adaptiveTimer);adaptiveControls();
@@ -246,10 +251,10 @@
   }
   let savedPrintSettings;
   function showConstructionFields(){
-    const implicit=spec.shape==='implicit',form=newForm(spec),curve=pathForm(spec);
-    const shell=(!spec.shape||implicit||form)&&$('construction').value==='shell';
+    const implicit=spec.shape==='implicit',form=newForm(spec),curve=pathForm(spec),height=!spec.shape||spec.shape==='complex';
+    const shell=(height||implicit||form)&&$('construction').value==='shell';
     const closed=mesh.periodicU&&mesh.periodicV;
-    $('constructionLabel').hidden=Boolean(spec.shape)&&!implicit&&!form;
+    $('constructionLabel').hidden=!height&&!implicit&&!form;
     $('construction').options[0].textContent=curve?'Solid tube':form?'Filled solid':implicit?'Filled region':'Flat base';
     $('construction').options[1].textContent=curve?'Hollow tube':'Thickened surface';
     $('implicitPrintHint').hidden=!implicit||shell;
@@ -258,22 +263,27 @@
     $('shellHint').hidden=!shell||curve;
     $('formPrintHint').hidden=!form;
     $('formPrintHint').textContent=curve?
-      'Size sets the longest side of all centerlines together. Radius is added in millimeters. Solid tubes have capped ends; hollow tubes leave a bore through each end. Multiple paths remain separate tubes.':
+      'Size sets the longest side of all centerlines together. Radius is added in millimeters. Solid tubes have capped ends; hollow tubes leave a bore through each end. Enable Fuse intersections to join overlapping material.':
       shell?'All axes scale together. The wall follows both sides of the surface and joins at open rims; a closed surface encloses a hollow cavity.':
       'All axes scale together. Full cylindrical and revolution surfaces close their end rims with flat caps. Partial sweeps and spherical patches need Thickened surface.';
     $('twistHint').hidden=!mesh.twisted&&!mesh.collapsedBoundary;
     $('twistHint').textContent=mesh.twisted?'The surface twists through itself. Export creates a wall with an approximate thickness and fuses the crossing.':'A surface edge meets at a point. Export creates a wall of approximate thickness and joins overlapping regions.';
     $('thicknessLabel').hidden=implicit||form?!shell:Boolean(spec.shape)&&closed&&!mesh.twisted&&!mesh.collapsedBoundary;
     $('base').disabled=$('thicknessLabel').hidden;
-    $('thicknessName').textContent=mesh.radialWall?'Radial wall':spec.shape||shell?'Wall thickness':'Base thickness';
+    $('thicknessName').textContent=mesh.radialWall?'Radial wall':!height||shell?'Wall thickness':'Base thickness';
     $('widthName').textContent=curve?'Curve longest side':form?'Surface longest side':shell?'Graph XY span':'Longest XY side';
   }
   let exportTimer;
+  function fusionControls(){
+    const enabled=$('fuse').checked;
+    $('fusionCellLabel').hidden=!enabled;$('fusionCell').disabled=!enabled;
+    $('fusionHint').hidden=!enabled;$('fusionInfo').hidden=!enabled;
+  }
   function queueExport(){
     clearTimeout(exportTimer);
-    if($('meshing').value!=='adaptive'){updateExport();return;}
+    if($('meshing').value!=='adaptive'&&!$('fuse').checked){updateExport();return;}
     $('download').disabled=true;$('dimensions').textContent='Calculating…';$('fileSize').textContent='—';
-    $('exportSavings').textContent='Building adaptive mesh…';fieldError('exportError','');
+    $('exportSavings').textContent='Building print mesh…';$('fusionInfo').textContent='Fusing material…';fieldError('exportError','');
     exportTimer=setTimeout(()=>{if($('exportDialog').open)updateExport();},180);
   }
   function updateExport(){
@@ -284,11 +294,13 @@
       $('dimensions').textContent=max.map((v,k)=>number(v-min[k])).join(' × ')+' mm';
       $('fileSize').textContent=integer(m.faces.length)+' faces · '+number((84+50*m.faces.length)/1e6)+' MB';
       $('exportSavings').textContent=adaptiveSummary(m);
+      $('fusionInfo').textContent=m.fusion?'Fused at '+number(m.fusion.cellSize)+' mm · '+integer(m.fusion.components)+' boundary shell'+(m.fusion.components===1?'':'s')+' (including any enclosed cavities).':'';
       draw($('exportCanvas'),mesh,{mini:true,...c,color,solid:m,base:!spec.shape?c.base:0});
       fieldError('exportError','');$('download').disabled=false;return m;
     }catch(err){
       fieldError('exportError',err.message);$('download').disabled=true;$('dimensions').textContent='—';$('fileSize').textContent='—';
       $('exportSavings').textContent='Adjust print settings to generate the adaptive mesh.';
+      $('fusionInfo').textContent='Adjust the fusion settings to build the mesh.';
       const canvas=$('exportCanvas');canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height);
       return null;
     }
@@ -296,26 +308,33 @@
   $('exportButton').onclick=()=>{
     if(!valid)return;
     savedPrintSettings=config();$('exportName').textContent=name();
-    showConstructionFields();adaptiveControls();
+    showConstructionFields();fusionControls();adaptiveControls();
     $('exportDialog').showModal();queueExport();
   };
   for(const id of ['width','relief','base','tubeRadius'])$(id).oninput=queueExport;
   $('construction').onchange=()=>{showConstructionFields();queueExport();};
+  $('fuse').onchange=()=>{
+    if($('fuse').checked){
+      const c=config(),feature=pathForm(spec)?c.construction==='shell'?Math.min(c.base,c.tubeRadius-c.base):c.tubeRadius:c.base;
+      if(feature>0)$('fusionCell').value=Math.max(.02,Math.min(c.fusionCell,feature/2));
+    }
+    fusionControls();queueExport();
+  };$('fusionCell').oninput=queueExport;
   $('exportMeshing').onchange=()=>{$('meshing').value=$('exportMeshing').value;adaptiveControls();queueExport();};
   $('exportTolerance').oninput=()=>{$('tolerance').value=$('exportTolerance').value;queueExport();};
   $('exportDialog').addEventListener('close',()=>{
     clearTimeout(exportTimer);
     if(!savedPrintSettings)return;
-    for(const [id,v] of Object.entries(savedPrintSettings))$(id).value=v;
-    $('base').disabled=false;$('relief').disabled=false;adaptiveControls();refreshPrintMesh();redraw();
+    for(const [id,v] of Object.entries(savedPrintSettings))if(id==='fuse')$(id).checked=v;else $(id).value=v;
+    $('base').disabled=false;$('relief').disabled=false;fusionControls();adaptiveControls();refreshPrintMesh();redraw();
   });
   $('exportForm').onsubmit=e=>{
     e.preventDefault();const m=updateExport();if(!m)return;
     try{
       const file=binarySTL(m,name());const url=URL.createObjectURL(new Blob([file],{type:'model/stl'}));
-      const shell=(!spec.shape||spec.shape==='implicit'||newForm(spec))&&$('construction').value==='shell';
+      const shell=(!spec.shape||['implicit','complex'].includes(spec.shape)||newForm(spec))&&$('construction').value==='shell';
       const suffix=(pathForm(spec)?'-radius-'+value('tubeRadius')+'mm':'')+(shell?'-wall-'+value('base')+'mm':'')+
-        ($('meshing').value==='adaptive'?'-adaptive':'');
+        ($('fuse').checked?'-fused':'')+($('meshing').value==='adaptive'?'-adaptive':'');
       const a=document.createElement('a');a.href=url;a.download=(presetId||'custom-surface')+'-'+value('width')+'mm'+suffix+'.stl';
       document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
       savedPrintSettings=config();$('exportDialog').close();toast('STL export ready · '+integer(m.faces.length)+' triangles');

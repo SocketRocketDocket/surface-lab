@@ -235,6 +235,12 @@ const SurfaceMath = (() => {
     {seeds:'0.15, 1, -0.5\n0.15, -1, -0.5\n-0.15, 1, -0.5\n-0.15, -1, -0.5',traceLength:6,direction:'both',tubeRadius:.7,resolution:256});
   Object.assign(add('abc-flow','ABC flow','Vector fields','(sin(z)+cos(y), sin(x)+cos(z), sin(y)+cos(x))',[-4,4,-4,4,-4,4],'#ab82ff',100,'streamline'),
     {seeds:'0.2, 0.3, 0.4\n1.2, 0.8, -0.5\n-0.6, 0.9, 1',traceLength:12,tubeRadius:.5,resolution:256});
+  Object.assign(add('complex-square','Complex paraboloid','Complex functions','z^2',[-2,2,-2,2],'#ab82ff',42,'complex'),{component:'magnitude'});
+  Object.assign(add('complex-roots','Three complex roots','Complex functions','z^3 - 1',[-1.6,1.6,-1.6,1.6],'#f38fc0',42,'complex'),{component:'logmagnitude'});
+  Object.assign(add('complex-exp','Complex exponential','Complex functions','exp(z)',[-1.5,1.5,-Math.PI,Math.PI],'#57d5c7',42,'complex'),{component:'real'});
+  Object.assign(add('complex-sine','Complex sine','Complex functions','sin(z)',[-Math.PI,Math.PI,-1.5,1.5],'#7da9ff',42,'complex'),{component:'imaginary'});
+  Object.assign(add('complex-root','Principal square root','Complex functions','sqrt(z)',[-2,2,-2,2],'#f4ae77',32,'complex'),{component:'real'});
+  Object.assign(add('complex-log','Complex logarithm','Complex functions','log(z)',[.15,3,-2,2],'#57d5c7',32,'complex'),{component:'imaginary'});
   const cross = (a,b) => [a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
   const unit = v => { const l=Math.hypot(...v); return v.map(k=>k/l); };
   return {compile,compileImplicit,compileParametric,presets,cross,unit};

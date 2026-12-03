@@ -13,14 +13,20 @@ const SurfaceGeometry = (() => {
     validateGrid(n,nv);
     const vertices=[], faces=[], quads=[];
     const min=[Infinity,Infinity,Infinity],max=[-Infinity,-Infinity,-Infinity];
-    const fn = shape ? compileParametric(formula) : compile(formula);
+    const heightGraph=!shape||shape==='complex',phases=[];
+    const fn = shape==='complex'?SurfaceComplex.compile(formula):shape ? compileParametric(formula) : compile(formula);
     if (!domain || domain.length!==4 || !domain.every(Number.isFinite) || domain[0]>=domain[1] || domain[2]>=domain[3])
       throw Error('Each domain maximum must be greater than its minimum.');
     for(let j=0;j<=nv;j++) for(let i=0;i<=n;i++) {
       const x=domain[0]+(domain[1]-domain[0])*i/n;
       const y=domain[2]+(domain[3]-domain[2])*j/nv;
-      const p=shape?fn(x,y):[x,y,fn(x,y)];
-      if (!p.every(Number.isFinite)) throw Error('Undefined surface at '+(shape?'u':'x')+' = '+x.toFixed(3)+', '+(shape?'v':'y')+' = '+y.toFixed(3)+'. Adjust the equation or domain.');
+      let p;
+      if(shape==='complex'){
+        const v=fn(x,y);
+        if(!v.every(Number.isFinite))throw Error('Undefined complex value at z = '+x.toFixed(3)+' + '+y.toFixed(3)+'i. Move the domain away from poles or logarithmic singularities.');
+        p=[x,y,SurfaceComplex.height(v,spec.component)];phases.push(SurfaceComplex.arg(v));
+      }else p=shape?fn(x,y):[x,y,fn(x,y)];
+      if (!p.every(Number.isFinite)) throw Error('Undefined surface at '+(heightGraph?'x':'u')+' = '+x.toFixed(3)+', '+(heightGraph?'y':'v')+' = '+y.toFixed(3)+'. Adjust the equation or domain.');
       vertices.push(p);
       for(let k=0;k<3;k++){min[k]=Math.min(min[k],p[k]); max[k]=Math.max(max[k],p[k]);}
     }
@@ -29,9 +35,9 @@ const SurfaceGeometry = (() => {
     const coincides=(a,b)=>vertices[a].every((v,k)=>Math.abs(v-vertices[b][k])<=tolerance);
     const alongU=Array.from({length:stride},(_,i)=>i);
     const alongV=Array.from({length:nv+1},(_,j)=>j);
-    const sameU=Boolean(shape)&&alongV.every(j=>coincides(j*stride,j*stride+n));
-    const periodicV=Boolean(shape)&&alongU.every(i=>coincides(i,nv*stride+i));
-    const collapsedBoundary=Boolean(shape)&&(
+    const sameU=!heightGraph&&alongV.every(j=>coincides(j*stride,j*stride+n));
+    const periodicV=!heightGraph&&alongU.every(i=>coincides(i,nv*stride+i));
+    const collapsedBoundary=!heightGraph&&(
       (!periodicV&&[0,nv*stride].some(start=>alongU.every(i=>coincides(start,start+i))))||
       (!sameU&&[0,n].some(start=>alongV.every(j=>coincides(start,start+j*stride))))
     );
@@ -59,7 +65,7 @@ const SurfaceGeometry = (() => {
     }
     // An edited equation may open or close a seam independently of its starting preset.
     const radialWall=shape==='catenoid' && formula===SurfaceMath.presets.find(p=>p.id==='catenoid').formula;
-    return {vertices,faces,quads,min,max,n,nv,at,columns,rows,shape,periodicU,periodicV,twisted:twist>=0,collapsedBoundary,radialWall};
+    return {vertices,faces,quads,min,max,n,nv,at,columns,rows,shape,heightGraph,phases:shape==='complex'?phases:null,phaseColor:spec.phaseColor!==false,component:spec.component??'magnitude',periodicU,periodicV,twisted:twist>=0,collapsedBoundary,radialWall};
   }
   function bounds(vertices){
     const min=[Infinity,Infinity,Infinity],max=[-Infinity,-Infinity,-Infinity];
@@ -195,7 +201,7 @@ const SurfaceGeometry = (() => {
     const {n,nv,at,shape}=mesh;
     if(mesh.twisted||mesh.collapsedBoundary) return SurfaceWall.fused(mesh,vertices,width,relief,thickness);
     function bridge(a,b,c,d){faces.push([a,b,c],[a,c,d]);}
-    if(!shape) {
+    if(!shape||mesh.heightGraph) {
       const ring=[];
       for(let i=0;i<n;i++)ring.push(at(i,0));
       for(let j=0;j<nv;j++)ring.push(at(n,j));
@@ -240,14 +246,32 @@ const SurfaceGeometry = (() => {
     }
     return {vertices,faces};
   }
-  const adaptiveCache=new WeakMap();
+  const adaptiveCache=new WeakMap(),fusionCache=new WeakMap();
+  function printSolid(mesh,width,relief,thickness,construction,settings){
+    if(!settings.fuse)return constructSolid(mesh,width,relief,thickness,construction,settings);
+    const cell=settings.fusionCell??.5,radius=settings.tubeRadius??mesh.tubeRadius??2.5;
+    const key=[width,relief,thickness,construction,radius,cell].join(',');
+    const cached=fusionCache.get(mesh);if(cached?.key===key)return cached.solid;
+    if(![width,relief,thickness].every(v=>Number.isFinite(v)&&v>0))throw Error('Print dimensions must be positive.');
+    const tube=mesh.shape==='curve'||mesh.tubular;
+    const sheet=!tube&&(construction==='shell'||mesh.twisted||mesh.collapsedBoundary||mesh.radialWall||
+      mesh.shape&&!mesh.heightGraph&&!['implicit','spherical','revolution','cylindrical'].includes(mesh.shape)&&(!mesh.periodicU||!mesh.periodicV));
+    let result;
+    if(sheet)result=SurfaceFusion.shell(mesh,mesh.vertices.map(transform(mesh,width,relief)),thickness,cell);
+    else{
+      const feature=tube?(construction==='shell'?Math.min(thickness,radius-thickness):radius):mesh.heightGraph||!mesh.shape?thickness:Infinity;
+      if(cell>feature/2)throw Error('Fusion cell size must be at most '+Number((feature/2).toPrecision(3))+' mm to resolve these tubes, bores or base. Increase their thickness or reduce the cell size.');
+      result=SurfaceFusion.union(constructSolid(mesh,width,relief,thickness,construction,settings),cell);
+    }
+    fusionCache.set(mesh,{key,solid:result});return result;
+  }
   function solid(mesh,width,relief,thickness,construction='base',settings={}){
-    if(settings.meshing!=='adaptive')return constructSolid(mesh,width,relief,thickness,construction,settings);
+    if(settings.meshing!=='adaptive')return printSolid(mesh,width,relief,thickness,construction,settings);
     const requested=settings.tolerance??.1;
     if(!Number.isFinite(requested)||requested<=0||requested>5)
       throw Error('Use an adaptive detail tolerance greater than 0 and at most 5 mm.');
     const radius=settings.tubeRadius??mesh.tubeRadius??2.5;
-    const key=[width,relief,thickness,construction,radius,requested].join(',');
+    const key=[width,relief,thickness,construction,radius,requested,Boolean(settings.fuse),settings.fusionCell??.5].join(',');
     const cached=adaptiveCache.get(mesh);if(cached?.key===key)return cached.solid;
     // Tighten the error budget for thin walls and small tubes. Simplification
     // operates on the finished solid, so inner and outer walls stay separate.
@@ -255,8 +279,9 @@ const SurfaceGeometry = (() => {
       !mesh.tubular&&!['curve','spherical','revolution','cylindrical','implicit'].includes(mesh.shape)&&(!mesh.periodicU||!mesh.periodicV);
     let tolerance=hasWall?Math.min(requested,thickness/10):requested;
     if(mesh.shape==='curve'||mesh.tubular)tolerance=Math.min(tolerance,radius/10);
-    const base=constructSolid(mesh,width,relief,thickness,construction,settings);
+    const base=printSolid(mesh,width,relief,thickness,construction,settings);
     const result=SurfaceAdaptive.reduce(base,tolerance);
+    if(base.fusion)result.fusion=base.fusion;
     result.adaptive.requestedTolerance=requested;
     adaptiveCache.set(mesh,{key,solid:result});return result;
   }
