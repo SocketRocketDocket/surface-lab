@@ -25,13 +25,15 @@
   const value=id=>$(id).valueAsNumber;
   const config=()=>({width:value('width'),relief:value('relief'),base:value('base'),tubeRadius:value('tubeRadius'),construction:$('construction').value,meshing:$('meshing').value,tolerance:value('tolerance')});
   let originalPreset,importVersion=0;
-  const newForm=p=>['curve','spherical','revolution'].includes(p.shape);
+  const pathForm=p=>['curve','ode','streamline'].includes(p.shape);
+  const flowForm=p=>['ode','streamline'].includes(p.shape);
+  const newForm=p=>pathForm(p)||['spherical','revolution','cylindrical'].includes(p.shape);
   const equationMode=p=>p.shape==='implicit'||newForm(p)?p.shape:p.shape?'parametric':'height';
   function name(){return presetId?originalPreset.name:'Custom surface';}
   function toast(message){$('toast').textContent=message;$('toast').classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').classList.remove('show'),2600);}
   function fieldError(id,message){$(id).textContent=message||'';$(id).hidden=!message;}
   function meshSolid(){const c=config();return solid(mesh,c.width,c.relief,c.base,c.construction,c);}
-  const usesPrintMesh=()=>mode==='print'||spec.shape==='curve'||mode==='wire'&&$('meshing').value==='adaptive';
+  const usesPrintMesh=()=>mode==='print'||pathForm(spec)||mode==='wire'&&$('meshing').value==='adaptive';
   function adaptiveSummary(m){
     if(!m?.adaptive)return 'Adjust print settings to generate the adaptive mesh.';
     const a=m.adaptive,reduction=100*(1-(84+50*a.after)/(84+50*a.before));
@@ -68,7 +70,7 @@
   function clearResult(){result=null;$('optResult').textContent='';}
   function updateTitle(){
     $('plotName').textContent=name();
-    const labels={implicit:'IMPLICIT SURFACE',curve:'CURVE & TUBE',spherical:'SPHERICAL SURFACE',revolution:'SURFACE OF REVOLUTION'};
+    const labels={implicit:'IMPLICIT SURFACE',curve:'CURVE & TUBE',spherical:'SPHERICAL SURFACE',revolution:'SURFACE OF REVOLUTION',cylindrical:'CYLINDRICAL SURFACE',ode:'ODE TRAJECTORY',streamline:'VECTOR STREAMLINES'};
     $('plotType').textContent=labels[spec.shape]??(spec.shape?'PARAMETRIC SURFACE':'EXPLICIT SURFACE');
     document.querySelector('.surface-tag>span').style.background=color;
     for(const card of document.querySelectorAll('.preset-card')){
@@ -87,8 +89,9 @@
   }
   function domainControls(){
     $('domainInputs').replaceChildren();
-    $('domainHint').textContent='MIN / MAX';
-    const axes={implicit:['x','y','z'],curve:['t'],spherical:['theta','phi'],revolution:['t','theta']}[spec.shape]??(spec.shape?['u','v']:['x','y']);
+    $('domainTitle').textContent=spec.shape==='ode'?'Time range':spec.shape==='streamline'?'Plot bounds':'Domain';
+    $('domainHint').textContent=spec.shape==='ode'?'START / END':'MIN / MAX';
+    const axes={implicit:['x','y','z'],curve:['t'],spherical:['theta','phi'],revolution:['t','theta'],cylindrical:['z','theta'],ode:['t'],streamline:['x','y','z']}[spec.shape]??(spec.shape?['u','v']:['x','y']);
     for(const [idx,axis] of axes.entries()){
       const row=document.createElement('div');row.className='number-pair';
       row.innerHTML='<span>'+({theta:'θ',phi:'φ'}[axis]??axis)+'</span><input type="number" step="any" aria-label="'+axis.toUpperCase()+' minimum"><span class="to">→</span><input type="number" step="any" aria-label="'+axis.toUpperCase()+' maximum">';
@@ -103,9 +106,10 @@
     return spec.grid.map(n=>Math.max(4,Math.round(n*density/max)));
   }
   function refresh(readyMesh){
-    clearResult();valid=false;
+    clearResult();valid=false;$('flowInfo').textContent='';
     try{
       mesh=readyMesh??sample(spec,...sampling());
+      $('flowInfo').textContent=mesh.integrationInfo??'';
       fn=spec.shape?null:compile(spec.formula);valid=true;
       $('expression').setAttribute('aria-invalid','false');
       refreshPrintMesh();
@@ -115,7 +119,7 @@
     }
     $('exportButton').disabled=!valid;$('runOpt').disabled=!valid||Boolean(spec.shape);
     const sizes=valid?[mesh.n,mesh.nv]:sampling();
-    $('resValue').textContent=spec.shape==='implicit'?value('resolution')+'³ cells':spec.shape==='curve'?value('resolution')+' path segments':sizes.join(' × ');
+    $('resValue').textContent=spec.shape==='implicit'?value('resolution')+'³ cells':pathForm(spec)?value('resolution')+' segments / path':sizes.join(' × ');
     $('resolution').style.setProperty('--fill',((value('resolution')-Number($('resolution').min))/(Number($('resolution').max)-Number($('resolution').min))*100)+'%');
     updateTitle();redraw();
   }
@@ -129,7 +133,7 @@
     originalPreset=p;importVersion++;fieldError('importError','');
     presetId=p.id;spec={...p,domain:p.domain?.slice()};color=p.color;
     const type=equationMode(p),implicit=type==='implicit',parametric=type==='parametric';
-    const curve=type==='curve',form=newForm(p),tuple=parametric||curve||type==='revolution';
+    const curve=pathForm(p),flow=flowForm(p),form=newForm(p),tuple=parametric||curve||type==='revolution';
     $('equationMode').value=type;
     $('expression').value=spec.formula;
     $('expression').rows=tuple?Math.min(8,Math.max(3,p.formula.split('\n').length+1)):p.formula.length>40?2:1;
@@ -139,13 +143,20 @@
     $('formHelp').textContent={
       curve:'Enter (x, y, z) using t. Matching endpoints join into a loop. Set tube radius and solid or hollow construction in Export STL.',
       spherical:'Enter a positive radius using theta and phi, in radians. Theta runs north to south (0 to pi); phi runs around the equator (0 to 2*pi).',
-      revolution:'Enter (radius, height) using t. The profile revolves around Z; theta controls the sweep in radians. Use Export STL to add a wall.'
+      revolution:'Enter (radius, height) using t. The profile revolves around Z; theta controls the sweep in radians. Use Export STL to add a wall.',
+      cylindrical:'Enter a positive radius using theta and z. Theta is the angle around Z, in radians; z is height. Export as a filled shape or a thickened wall.',
+      ode:'Enter (dx/dt, dy/dt, dz/dt) using x, y, z and optional time t. Each initial state applies at the start of the time range. Export the trajectory as a tube.',
+      streamline:'Enter (vx, vy, vz) using x, y and z. Seed points trace the field inside the plotting bounds. Length is measured in graph units along each path.'
     }[type]??'';
     $('tubeSidesField').hidden=!curve;$('tubeSides').value=p.tubeSides??24;
-    $('width').value=100;$('relief').value=p.relief;$('base').value=curve?1:2;$('tubeRadius').value=2.5;
+    $('flowControls').hidden=!flow;$('streamControls').hidden=type!=='streamline';
+    $('seedLabel').textContent=type==='streamline'?'Seed points (x, y, z)':'Initial states (x, y, z)';
+    $('seeds').value=Array.isArray(p.seeds)?p.seeds.map(s=>s.join(', ')).join('\n'):p.seeds??'1, 0, 0';
+    $('solverTolerance').value=(p.solverTolerance??.000001).toExponential();$('direction').value=p.direction??'forward';$('traceLength').value=p.traceLength??12;
+    $('width').value=100;$('relief').value=p.relief;$('base').value=flow?Math.max(.1,(p.tubeRadius??.6)/3):curve?1:2;$('tubeRadius').value=p.tubeRadius??2.5;
     $('meshing').value='uniform';$('tolerance').value=.1;adaptiveControls();
-    $('resolution').min=implicit?8:curve?32:p.grid?4:16;$('resolution').max=implicit?48:curve?512:p.grid?Math.max(256,...p.grid):128;$('resolution').step=curve?16:p.grid?1:4;
-    $('resolution').value=implicit?24:curve?192:p.grid?Math.max(...p.grid):64;$('construction').value=form&&!curve?'shell':'base';
+    $('resolution').min=implicit?8:curve?32:p.grid?4:16;$('resolution').max=implicit?48:flow?2048:curve?512:p.grid?Math.max(256,...p.grid):128;$('resolution').step=flow?32:curve?16:p.grid?1:4;
+    $('resolution').value=implicit?24:flow?p.resolution??512:curve?192:p.grid?Math.max(...p.grid):64;$('construction').value=form&&!curve?'shell':'base';
     domainControls();colorControls();resetStart();resetCamera();refresh(readyMesh);setOptimizer(optimizing);
   }
   $('equationMode').onchange=()=>choose(presets.find(p=>equationMode(p)===$('equationMode').value));
@@ -156,6 +167,10 @@
   };
   $('resolution').oninput=()=>refresh();
   $('tubeSides').onchange=()=>{spec.tubeSides=Number($('tubeSides').value);refresh();};
+  $('seeds').onchange=()=>{spec.seeds=$('seeds').value;refresh();};
+  $('solverTolerance').onchange=()=>{spec.solverTolerance=Number($('solverTolerance').value);refresh();};
+  $('direction').onchange=()=>{spec.direction=$('direction').value;refresh();};
+  $('traceLength').onchange=()=>{spec.traceLength=value('traceLength');refresh();};
   let adaptiveTimer;
   function adaptiveChanged(){
     clearTimeout(adaptiveTimer);adaptiveControls();
@@ -203,7 +218,7 @@
   });
   const thumbMeshes=new Map();
   function thumb(canvas,p){
-    if(!thumbMeshes.has(p.id))thumbMeshes.set(p.id,sample(p,p.shape==='curve'?96:p.shape==='implicit'?12:p.shape?32:26));
+    if(!thumbMeshes.has(p.id))thumbMeshes.set(p.id,sample(p,flowForm(p)?192:p.shape==='curve'?96:p.shape==='implicit'?12:p.shape?32:26));
     draw(canvas,thumbMeshes.get(p.id),{mini:true,color:p.color,relief:p.relief,el:p.shape==='torus'?.61:.43});
   }
   function renderCards(container,items){
@@ -231,7 +246,7 @@
   }
   let savedPrintSettings;
   function showConstructionFields(){
-    const implicit=spec.shape==='implicit',form=newForm(spec),curve=spec.shape==='curve';
+    const implicit=spec.shape==='implicit',form=newForm(spec),curve=pathForm(spec);
     const shell=(!spec.shape||implicit||form)&&$('construction').value==='shell';
     const closed=mesh.periodicU&&mesh.periodicV;
     $('constructionLabel').hidden=Boolean(spec.shape)&&!implicit&&!form;
@@ -243,9 +258,9 @@
     $('shellHint').hidden=!shell||curve;
     $('formPrintHint').hidden=!form;
     $('formPrintHint').textContent=curve?
-      'Size sets the longest side of the curve’s centerline. Radius is added in millimeters. Solid tubes have capped ends; hollow tubes leave a bore through each end.':
+      'Size sets the longest side of all centerlines together. Radius is added in millimeters. Solid tubes have capped ends; hollow tubes leave a bore through each end. Multiple paths remain separate tubes.':
       shell?'All axes scale together. The wall follows both sides of the surface and joins at open rims; a closed surface encloses a hollow cavity.':
-      'All axes scale together. Full revolutions close their end circles with flat caps. Partial sweeps and spherical patches need Thickened surface.';
+      'All axes scale together. Full cylindrical and revolution surfaces close their end rims with flat caps. Partial sweeps and spherical patches need Thickened surface.';
     $('twistHint').hidden=!mesh.twisted&&!mesh.collapsedBoundary;
     $('twistHint').textContent=mesh.twisted?'The surface twists through itself. Export creates a wall with an approximate thickness and fuses the crossing.':'A surface edge meets at a point. Export creates a wall of approximate thickness and joins overlapping regions.';
     $('thicknessLabel').hidden=implicit||form?!shell:Boolean(spec.shape)&&closed&&!mesh.twisted&&!mesh.collapsedBoundary;
@@ -299,7 +314,7 @@
     try{
       const file=binarySTL(m,name());const url=URL.createObjectURL(new Blob([file],{type:'model/stl'}));
       const shell=(!spec.shape||spec.shape==='implicit'||newForm(spec))&&$('construction').value==='shell';
-      const suffix=(spec.shape==='curve'?'-radius-'+value('tubeRadius')+'mm':'')+(shell?'-wall-'+value('base')+'mm':'')+
+      const suffix=(pathForm(spec)?'-radius-'+value('tubeRadius')+'mm':'')+(shell?'-wall-'+value('base')+'mm':'')+
         ($('meshing').value==='adaptive'?'-adaptive':'');
       const a=document.createElement('a');a.href=url;a.download=(presetId||'custom-surface')+'-'+value('width')+'mm'+suffix+'.stl';
       document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);

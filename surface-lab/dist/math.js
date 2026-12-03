@@ -23,12 +23,13 @@ const SurfaceMath = (() => {
         return expr;
       }
       if (t && t === parameters[0]) return x => x;
-      if (t && t === parameters[1]) return (x,y,z) => y;
-      if (parameters.length===3 && t===parameters[2]) return (x,y,z)=>z;
-      if (t === parameters[0]+parameters[1]) return (x,y,z)=>x*y;
-      if (parameters.length===3 && t==='xz') return (x,y,z)=>x*z;
-      if (parameters.length===3 && t==='yz') return (x,y,z)=>y*z;
-      if (parameters.length===3 && t==='xyz') return (x,y,z)=>x*y*z;
+      if (t && t === parameters[1]) return (x,y,z,time) => y;
+      if (parameters.length>=3 && t===parameters[2]) return (x,y,z,time)=>z;
+      if (parameters.length>=4 && t===parameters[3]) return (x,y,z,time)=>time;
+      if (t === parameters[0]+parameters[1]) return (x,y,z,time)=>x*y;
+      if (parameters.length>=3 && t==='xz') return (x,y,z,time)=>x*z;
+      if (parameters.length>=3 && t==='yz') return (x,y,z,time)=>y*z;
+      if (parameters.length>=3 && t==='xyz') return (x,y,z,time)=>x*y*z;
       if (Object.hasOwn(locals,t)) return () => locals[t];
       if (t === 'pi' || t === 'e') return () => t === 'pi' ? Math.PI : Math.E;
       if (t && /^\d|^\./.test(t) && Number.isFinite(Number(t))) return () => Number(t);
@@ -40,7 +41,7 @@ const SurfaceMath = (() => {
         if(tokens[i++]!==',') throw Error('Add a false value to the conditional.');
         const no=conditional();
         if(tokens[i++]!==')') throw Error('Check the conditional parentheses.');
-        return (x,y,z)=>test(x,y,z)?yes(x,y,z):no(x,y,z);
+        return (x,y,z,time)=>test(x,y,z,time)?yes(x,y,z,time):no(x,y,z,time);
       }
       if (Object.hasOwn(functions,t)) {
         if (tokens[i++] !== '(') throw Error('Use parentheses around function arguments.');
@@ -50,19 +51,19 @@ const SurfaceMath = (() => {
         if (tokens[i++] !== ')') throw Error('Check the function parentheses.');
         const binary = ['min','max','atan2','hypot','pow','rmod'].includes(t);
         if (binary !== Boolean(second)) throw Error(t + ' takes ' + (binary ? 'two arguments.' : 'one argument.'));
-        return second ? (x,y,z) => functions[t](first(x,y,z),second(x,y,z)) : (x,y,z) => functions[t](first(x,y,z));
+        return second ? (x,y,z,time) => functions[t](first(x,y,z,time),second(x,y,z,time)) : (x,y,z,time) => functions[t](first(x,y,z,time));
       }
       throw Error(t ? 'Unrecognized term “' + t + '”.' : 'The expression is incomplete.');
     }
     function power() {
       const a = atom();
       if (tokens[i] !== '^') return a;
-      i++; const b = unary(); return (x,y,z) => a(x,y,z) ** b(x,y,z);
+      i++; const b = unary(); return (x,y,z,time) => a(x,y,z,time) ** b(x,y,z,time);
     }
     function unary() {
-      if (tokens[i] === '-') { i++; const a = unary(); return (x,y,z) => -a(x,y,z); }
+      if (tokens[i] === '-') { i++; const a = unary(); return (x,y,z,time) => -a(x,y,z,time); }
       if (tokens[i] === '+') { i++; return unary(); }
-      if (tokens[i] === '!') { i++; const a=unary(); return (x,y,z)=>Number(!a(x,y,z)); }
+      if (tokens[i] === '!') { i++; const a=unary(); return (x,y,z,time)=>Number(!a(x,y,z,time)); }
       return power();
     }
     function product() {
@@ -73,7 +74,7 @@ const SurfaceMath = (() => {
         if (!implicit && t !== '*' && t !== '/') break;
         if (!implicit) i++;
         const left = expr, right = unary();
-        expr = t === '/' ? (x,y,z) => left(x,y,z)/right(x,y,z) : (x,y,z) => left(x,y,z)*right(x,y,z);
+        expr = t === '/' ? (x,y,z,time) => left(x,y,z,time)/right(x,y,z,time) : (x,y,z,time) => left(x,y,z,time)*right(x,y,z,time);
       }
       return expr;
     }
@@ -81,7 +82,7 @@ const SurfaceMath = (() => {
       let expr = product();
       while (tokens[i] === '+' || tokens[i] === '-') {
         const t = tokens[i++], left = expr, right = product();
-        expr = t === '+' ? (x,y,z) => left(x,y,z)+right(x,y,z) : (x,y,z) => left(x,y,z)-right(x,y,z);
+        expr = t === '+' ? (x,y,z,time) => left(x,y,z,time)+right(x,y,z,time) : (x,y,z,time) => left(x,y,z,time)-right(x,y,z,time);
       }
       return expr;
     }
@@ -91,7 +92,7 @@ const SurfaceMath = (() => {
       let expr=next();
       while(Object.hasOwn(operations,tokens[i])){
         const op=operations[tokens[i++]],left=expr,right=next();
-        expr=(x,y,z)=>Number(op(left(x,y,z),right(x,y,z)));
+        expr=(x,y,z,time)=>Number(op(left(x,y,z,time),right(x,y,z,time)));
       }
       return expr;
     }
@@ -99,16 +100,16 @@ const SurfaceMath = (() => {
     const equal=()=>compare(relational,equality);
     function and(){
       let expr=equal();
-      while(tokens[i]==='&&'){i++;const left=expr,right=equal();expr=(x,y,z)=>Number(Boolean(left(x,y,z)&&right(x,y,z)));}
+      while(tokens[i]==='&&'){i++;const left=expr,right=equal();expr=(x,y,z,time)=>Number(Boolean(left(x,y,z,time)&&right(x,y,z,time)));}
       return expr;
     }
     function conditional(){
       let test=and();
-      while(tokens[i]==='||'){i++;const left=test,right=and();test=(x,y,z)=>Number(Boolean(left(x,y,z)||right(x,y,z)));}
+      while(tokens[i]==='||'){i++;const left=test,right=and();test=(x,y,z,time)=>Number(Boolean(left(x,y,z,time)||right(x,y,z,time)));}
       if(tokens[i]!=='?') return test;
       i++;const yes=conditional();
       if(tokens[i++]!==':') throw Error('Add a colon and a false value after the question mark.');
-      const no=conditional();return (x,y,z)=>test(x,y,z)?yes(x,y,z):no(x,y,z);
+      const no=conditional();return (x,y,z,time)=>test(x,y,z,time)?yes(x,y,z,time):no(x,y,z,time);
     }
     const result = conditional();
     if (i !== tokens.length) throw Error('Check the expression near “' + tokens[i] + '”.');
@@ -169,14 +170,15 @@ const SurfaceMath = (() => {
       try{return compile(part,parameters,locals);}
       catch(err){throw Error('Coordinate '+labels[k]+': '+err.message);}
     });
-    return (u,v)=>{
-      for(const step of steps) locals[step.name]=step.evaluate(u,v);
-      return coordinates.map(evaluate=>evaluate(u,v));
+    return (...args)=>{
+      for(const step of steps) locals[step.name]=step.evaluate(...args);
+      return coordinates.map(evaluate=>evaluate(...args));
     };
   }
   const presets = [];
   function add(id,name,category,formula,domain,color,relief=42,shape=null) {
-    presets.push({id,name,category,formula,domain,color,relief,shape});
+    const preset={id,name,category,formula,domain,color,relief,shape};
+    presets.push(preset);return preset;
   }
   add('saddle','Hyperbolic paraboloid','Classics','(x^2 - y^2) / 2',[-2,2,-2,2],'#ab82ff',58);
   add('ripple','Radial ripple','Waveforms','sinc(3 * sqrt(x^2 + y^2))',[-3,3,-3,3],'#57d5c7',35);
@@ -218,6 +220,21 @@ const SurfaceMath = (() => {
   add('rippled-bowl','Rippled bowl','Revolution','(t, 0.5*t^2 + 0.04*(1-cos(8*pi*t)))',[0,1,0,tau],'#57d5c7',100,'revolution');
   add('turned-vase','Turned vase','Revolution','(sin(t)*(1+0.15*sin(5*t)), 1-cos(t))',[0,2.6,0,tau],'#ab82ff',100,'revolution');
   add('revolved-ring','Revolved ring','Revolution','(1.5+0.45*cos(t), 0.45*sin(t))',[0,tau,0,tau],'#f38fc0',100,'revolution');
+  add('fluted-cylinder','Fluted cylinder','Cylindrical','1 + 0.2*cos(6*theta)',[-2,2,0,tau],'#7da9ff',100,'cylindrical');
+  add('twisted-column','Twisted column','Cylindrical','1 + 0.18*cos(5*theta - 2*z)',[-2,2,0,tau],'#ab82ff',100,'cylindrical');
+  add('rippled-lantern','Rippled lantern','Cylindrical','(0.8 + 0.25*cos(z))*(1 + 0.12*cos(8*theta))',[-2,2,0,tau],'#f4ae77',100,'cylindrical');
+  Object.assign(add('lorenz','Lorenz trajectory','Differential equations','sigma = 10\nrho = 28\nbeta = 8/3\n(sigma*(y-x), x*(rho-z)-y, x*y-beta*z)',[0,12],'#f38fc0',100,'ode'),
+    {seeds:'-8, 8, 27',tubeRadius:.45,resolution:1024});
+  Object.assign(add('rossler','Rössler trajectory','Differential equations','a = 0.2\nb = 0.2\nc = 5.7\n(-y-z, x+a*y, b+z*(x-c))',[0,45],'#57d5c7',100,'ode'),
+    {seeds:'1, 0, 0',tubeRadius:.45,resolution:1024});
+  Object.assign(add('driven-helix','Time-driven helix','Differential equations','(-y, x, 0.18 + 0.08*sin(t))',[0,4*Math.PI],'#f4ae77',100,'ode'),
+    {seeds:'1, 0, 0',tubeRadius:1.2,resolution:512});
+  Object.assign(add('vortex-flow','Helical vortex','Vector fields','(-y, x, 0.35)',[-3,3,-3,3,-2,2],'#7da9ff',100,'streamline'),
+    {seeds:'1, 0, -2\n1.6, 0, -2\n2.2, 0, -2',traceLength:15,tubeRadius:.7,resolution:256});
+  Object.assign(add('saddle-flow','Saddle flow','Vector fields','(x, -y, 0.15)',[-2,2,-2,2,-2,2],'#57d5c7',100,'streamline'),
+    {seeds:'0.15, 1, -0.5\n0.15, -1, -0.5\n-0.15, 1, -0.5\n-0.15, -1, -0.5',traceLength:6,direction:'both',tubeRadius:.7,resolution:256});
+  Object.assign(add('abc-flow','ABC flow','Vector fields','(sin(z)+cos(y), sin(x)+cos(z), sin(y)+cos(x))',[-4,4,-4,4,-4,4],'#ab82ff',100,'streamline'),
+    {seeds:'0.2, 0.3, 0.4\n1.2, 0.8, -0.5\n-0.6, 0.9, 1',traceLength:12,tubeRadius:.5,resolution:256});
   const cross = (a,b) => [a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
   const unit = v => { const l=Math.hypot(...v); return v.map(k=>k/l); };
   return {compile,compileImplicit,compileParametric,presets,cross,unit};

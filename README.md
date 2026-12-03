@@ -2,7 +2,19 @@
 
 Surface Lab turns mathematical surfaces into STL meshes for 3D printing. Download and extract this repository, then open **[Surface Lab.html](Surface%20Lab.html)** in your browser. The app runs offline.
 
-Choose from 30 presets or use the selector beside **Expression** to enter a height, parametric, implicit, curve, spherical, or revolution equation. Adjust the domain and mesh resolution, then drag the preview to orbit. The optimizer can search a height graph for a minimum or maximum using Nelder–Mead, projected gradient descent, or multistage grid search.
+Choose from 39 presets or use the selector beside **Expression** to enter a height, parametric, implicit, curve, spherical, revolution, cylindrical, ODE, or streamline expression. Adjust the domain and mesh resolution, then drag the preview to orbit. The optimizer can search a height graph for a minimum or maximum using Nelder–Mead, projected gradient descent, or multistage grid search.
+
+## Cylindrical surfaces and integrated paths
+
+**Cylindrical** accepts a positive radius in `theta` and `z`, such as `r(theta,z) = 1 + 0.18*cos(5*theta - 2*z)`. Theta is the azimuth in radians; z is height. Full turns weld the angular seam. Export a **Filled solid** with flat end caps or a **Thickened surface** with open end bores. Partial sweeps require Thickened surface. Presets: **Fluted cylinder**, **Twisted column**, and **Rippled lantern**.
+
+**ODE trajectory** accepts a tuple of three derivative expressions `(dx/dt, dy/dt, dz/dt)` using x, y, z, and optional time t. The initial states, entered one per line as `x, y, z`, apply at the start of the time range. Numeric named helpers work above the tuple. Presets: **Lorenz trajectory**, **Rössler trajectory**, and **Time-driven helix**.
+
+The ODE solver uses the [Dormand–Prince 5(4) method](https://docs.scipy.org/doc/scipy/reference/generated/scipy.integrate.RK45.html) with adaptive steps and combined absolute/relative local error control. **Solver accuracy** controls integration; mesh resolution controls how densely the integrated path is represented as a tube. STL detail tolerance is a separate setting. This is an explicit solver for non-stiff ODEs, not a PDE solver. Long chaotic trajectories are sensitive to initial states and numerical settings.
+
+**Vector streamlines** accepts a steady vector field `(vx, vy, vz)` in x, y and z, plus one to eight seed points. Choose Forward, Backward, or Both. The length limit applies separately in each direction, in graph units. The field is normalized for integration, as in [streamline tracing](https://vtk.org/doc/nightly/html/classvtkStreamTracer.html), so the length is distance along the path, not time. Paths stop at plot bounds, a field magnitude at or below 1e-10, a near return through the seed with matching direction, or the requested length. The interface reports the stopping reason for each seed. Presets: **Helical vortex**, **Saddle flow**, and **ABC flow**.
+
+Both path modes reuse solid/hollow tube export, uniform scaling, and Adaptive STL meshing. ODE endpoints that coincide within numerical tolerance with matching directions join into a loop. All seeds share one scale and retain their relative positions. Multiple paths remain separate tubes; crossings and close approaches are not automatically fused. Choose a smaller tube radius or shorter integration range where needed and inspect the sliced model. Integration limits guard against divergent coordinates and excessive computation; failures are reported instead of silently exporting incomplete ODE solutions.
 
 ## Curves, spherical graphs, and revolutions
 

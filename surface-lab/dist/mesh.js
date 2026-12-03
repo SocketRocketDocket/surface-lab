@@ -8,7 +8,8 @@ const SurfaceGeometry = (() => {
     const {shape,domain,formula} = spec;
     if(shape==='implicit')return sampleImplicit(spec,n);
     if(shape==='curve')return SurfaceForms.sampleCurve(spec,n);
-    if(shape==='spherical'||shape==='revolution')return SurfaceForms.sampleRadial(spec,n,nv);
+    if(shape==='ode'||shape==='streamline')return SurfaceFlow.sample(spec,n);
+    if(shape==='spherical'||shape==='revolution'||shape==='cylindrical')return SurfaceForms.sampleRadial(spec,n,nv);
     validateGrid(n,nv);
     const vertices=[], faces=[], quads=[];
     const min=[Infinity,Infinity,Infinity],max=[-Infinity,-Infinity,-Infinity];
@@ -155,8 +156,8 @@ const SurfaceGeometry = (() => {
   }
   function constructSolid(mesh,width,relief,thickness,construction='base',settings={}) {
     if (![width,relief,thickness].every(v=>Number.isFinite(v)&&v>0)) throw Error('Print dimensions must be positive.');
-    if(mesh.shape==='curve')return SurfaceForms.solidCurve(mesh,width,settings.tubeRadius??2.5,construction==='shell'?thickness:0);
-    if(mesh.shape==='spherical'||mesh.shape==='revolution'){
+    if(mesh.shape==='curve'||mesh.tubular)return SurfaceForms.solidCurve(mesh,width,settings.tubeRadius??mesh.tubeRadius??2.5,construction==='shell'?thickness:0);
+    if(mesh.shape==='spherical'||mesh.shape==='revolution'||mesh.shape==='cylindrical'){
       mesh.rim??=implicitEdges(mesh.faces,mesh.vertices.length,false);
       const vertices=mesh.vertices.map(transform(mesh,width,relief)),faces=mesh.faces.slice();
       if(construction==='shell'){
@@ -167,7 +168,7 @@ const SurfaceGeometry = (() => {
       }
       if(mesh.rim.length){
         if(mesh.shape==='spherical'||!mesh.periodicV)
-          throw Error('Choose Thickened surface for a partial spherical or revolution surface.');
+          throw Error('Choose Thickened surface for a partial spherical, cylindrical or revolution surface.');
         // Full revolutions close their end circles with matching rim vertices.
         for(const ring of mesh.ends){
           const ids=new Set(ring),center=vertices.push([0,0,vertices[ring[0]][2]])-1;
@@ -245,14 +246,15 @@ const SurfaceGeometry = (() => {
     const requested=settings.tolerance??.1;
     if(!Number.isFinite(requested)||requested<=0||requested>5)
       throw Error('Use an adaptive detail tolerance greater than 0 and at most 5 mm.');
-    const key=[width,relief,thickness,construction,settings.tubeRadius??2.5,requested].join(',');
+    const radius=settings.tubeRadius??mesh.tubeRadius??2.5;
+    const key=[width,relief,thickness,construction,radius,requested].join(',');
     const cached=adaptiveCache.get(mesh);if(cached?.key===key)return cached.solid;
     // Tighten the error budget for thin walls and small tubes. Simplification
     // operates on the finished solid, so inner and outer walls stay separate.
     const hasWall=construction==='shell'||!mesh.shape||mesh.twisted||mesh.collapsedBoundary||mesh.radialWall||
-      !['curve','spherical','revolution','implicit'].includes(mesh.shape)&&(!mesh.periodicU||!mesh.periodicV);
+      !mesh.tubular&&!['curve','spherical','revolution','cylindrical','implicit'].includes(mesh.shape)&&(!mesh.periodicU||!mesh.periodicV);
     let tolerance=hasWall?Math.min(requested,thickness/10):requested;
-    if(mesh.shape==='curve')tolerance=Math.min(tolerance,(settings.tubeRadius??2.5)/10);
+    if(mesh.shape==='curve'||mesh.tubular)tolerance=Math.min(tolerance,radius/10);
     const base=constructSolid(mesh,width,relief,thickness,construction,settings);
     const result=SurfaceAdaptive.reduce(base,tolerance);
     result.adaptive.requestedTolerance=requested;

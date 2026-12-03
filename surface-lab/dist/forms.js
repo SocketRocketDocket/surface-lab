@@ -102,11 +102,12 @@ const SurfaceForms=(()=>{
   }
   function sampleRadial(spec,n,nv=n){
     validate(spec.domain,4,n);if(!Number.isInteger(nv)||nv<8||nv>256||(n+1)*(nv+1)>257**2)throw Error('Reduce the surface resolution.');
-    const spherical=spec.shape==='spherical',[a,b,c,d]=spec.domain;
+    const spherical=spec.shape==='spherical',cylindrical=spec.shape==='cylindrical',[a,b,c,d]=spec.domain;
     const angularSpan=d-c,periodicV=Math.abs(angularSpan-tau)<1e-8;
     if(angularSpan>tau+1e-8)throw Error('The azimuth range may cover at most 2*pi radians.');
     if(spherical&&(a<0||b>Math.PI))throw Error('Theta must stay between 0 and pi; phi is the azimuth.');
-    const evaluate=spherical?compile(spec.formula.trim().replace(/^r\s*=\s*/i,''),['theta','phi']):
+    const radialPrefix=spherical?/^r\s*(?:\(\s*theta\s*,\s*phi\s*\))?\s*=\s*/i:/^r\s*(?:\(\s*theta\s*,\s*z\s*\))?\s*=\s*/i;
+    const evaluate=spherical||cylindrical?compile(spec.formula.trim().replace(radialPrefix,''),spherical?['theta','phi']:['z','theta']):
       compileParametric(spec.formula,['t'],['radius','height']);
     const grid=[];
     for(let j=0;j<=nv;j++)for(let i=0;i<=n;i++){
@@ -116,6 +117,10 @@ const SurfaceForms=(()=>{
         const r=evaluate(u,v);
         if(!Number.isFinite(r)||r<=0)throw Error('Spherical radius must be finite and positive throughout the domain.');
         p=[r*Math.sin(u)*Math.cos(v),r*Math.sin(u)*Math.sin(v),r*Math.cos(u)];
+      }else if(cylindrical){
+        const r=evaluate(u,v);
+        if(!Number.isFinite(r)||r<=0)throw Error('Cylindrical radius must be finite and positive throughout the domain.');
+        p=[r*Math.cos(v),r*Math.sin(v),u];
       }else{
         const [r,z]=evaluate(u);
         if(!Number.isFinite(r)||!Number.isFinite(z)||r<0)throw Error('Profile radius must be nonnegative, and height must be finite.');
@@ -159,8 +164,34 @@ const SurfaceForms=(()=>{
   }
   function solidCurve(mesh,width,radius,wall=0){
     const {min,max}=mesh.sizeBounds,scale=width/Math.max(...max.map((v,k)=>v-min[k]));
+    if(mesh.paths){
+      const vertices=[],faces=[];
+      if(mesh.paths.reduce((s,p)=>s+p.points.length,0)*mesh.tubeSides*(wall?4:2)>500000)
+        throw Error('Reduce path resolution, seed count or tube sides to stay below 500,000 tube triangles.');
+      for(const path of mesh.paths){
+        const points=path.points.map(p=>p.map((v,k)=>(v-(min[k]+max[k])/2)*scale));
+        const next=tube(points,path.closed,mesh.tubeSides,radius,wall),offset=vertices.length;
+        for(const p of next.vertices)vertices.push(p);
+        for(const face of next.faces)faces.push(face.map(i=>i+offset));
+      }
+      return onBed({vertices,faces});
+    }
     const points=mesh.points.map(p=>p.map((v,k)=>(v-(min[k]+max[k])/2)*scale));
     return onBed(tube(points,mesh.closed,mesh.tubeSides,radius,wall));
   }
-  return {sampleCurve,sampleRadial,solidCurve,onBed};
+  function samplePaths(spec,paths,n){
+    const tubeSides=spec.tubeSides??24,all=paths.flatMap(p=>p.points),sizeBounds=bounds(all);
+    if(!Number.isInteger(tubeSides)||tubeSides<8||tubeSides>64)throw Error('Choose 8 to 64 tube sides.');
+    if(all.length*tubeSides*2>500000)throw Error('Reduce path resolution, seed count or tube sides to stay below 500,000 tube triangles.');
+    const span=Math.max(...sizeBounds.max.map((v,k)=>v-sizeBounds.min[k]));
+    if(!(span>1e-10))throw Error('The seeds do not trace a nonzero path. Choose different initial states.');
+    const vertices=[],faces=[];
+    for(const path of paths){
+      const next=tube(path.points,path.closed,tubeSides,span*(spec.tubeRadius??.6)/100,0,false),offset=vertices.length;
+      for(const p of next.vertices)vertices.push(p);
+      for(const face of next.faces)faces.push(face.map(i=>i+offset));
+    }
+    return {vertices,faces,...bounds(vertices),shape:spec.shape,tubular:true,tubeRadius:spec.tubeRadius??.6,uniform:true,sizeBounds,paths,tubeSides,n,nv:tubeSides};
+  }
+  return {sampleCurve,sampleRadial,samplePaths,solidCurve,onBed};
 })();
